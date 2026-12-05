@@ -1,5 +1,3 @@
-//! On-disk thumbnail cache.
-//!
 //! Each thumbnail is a small JPEG named after a hash of everything that
 //! affects how it looks: the photo's path, size and modification time, its
 //! edits, and the thumbnail size. Changing any of them yields a new name, so
@@ -33,7 +31,6 @@ impl ThumbCache {
         }
     }
 
-    /// Where the thumbnail for this photo lives, whether or not it exists yet.
     #[must_use]
     pub fn path_for(&self, photo: &Photo, edits: &Edits) -> PathBuf {
         let mtime = photo
@@ -54,12 +51,7 @@ impl ThumbCache {
             .join(format!("{hash:016x}.jpg"))
     }
 
-    /// Returns the thumbnail's path, creating the file first if needed.
     /// Safe to call from several threads at once, including for the same photo.
-    ///
-    /// # Errors
-    ///
-    /// If the photo cannot be decoded or the thumbnail cannot be written.
     pub fn get(&self, photo: &Photo, edits: &Edits) -> ImageResult<PathBuf> {
         let path = self.path_for(photo, edits);
         if path.exists() {

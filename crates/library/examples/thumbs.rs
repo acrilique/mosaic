@@ -1,8 +1,7 @@
-//! Scans a photo tree and builds every thumbnail, reporting how long it took.
-//!
 //!     cargo run --release -p mosaic-library --example thumbs -- <photos> <cache dir>
 //!
-//! Never writes inside the photo tree; only the cache directory is touched.
+//! Only the cache directory is written to, so it is safe to point at a real
+//! library.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};

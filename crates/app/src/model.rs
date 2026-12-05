@@ -1,7 +1,3 @@
-//! What the window shows, independent of how it is drawn: the library
-//! arranged into Picasa's collections (albums, people, folders), filtering,
-//! and the row layout of the thumbnail view.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -47,7 +43,6 @@ pub enum Key {
     Folder(usize),
 }
 
-/// One entry of the left-hand list and one section of the thumbnail view.
 #[derive(Debug, Clone)]
 pub struct Collection {
     pub key: Key,
@@ -71,7 +66,6 @@ pub struct Filter {
 pub struct PhotoInfo {
     pub starred: bool,
     pub has_faces: bool,
-    /// Contact ids of the named people in the photo.
     pub people: Vec<String>,
     pub albums: Vec<String>,
     pub caption: Option<String>,
@@ -84,12 +78,14 @@ pub struct PhotoInfo {
 #[derive(Default)]
 pub struct Library {
     pub folders: Vec<Folder>,
+    /// Contact id to name: what the folders' ini files say, overridden by
+    /// Picasa's central contact list where that knows the id.
+    names: HashMap<String, String>,
     infos: Vec<Vec<PhotoInfo>>,
     filter: Filter,
     pub collections: Vec<Collection>,
 }
 
-/// A row of the thumbnail view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     Header(usize),
@@ -108,7 +104,6 @@ impl Row {
     }
 }
 
-/// A row of the left-hand list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarRow {
     Group(Kind, usize),
@@ -116,8 +111,8 @@ pub enum SidebarRow {
     Item(usize),
 }
 
-/// Scans every root (blocking; run off the UI thread).
-pub fn load(roots: &[PathBuf]) -> Library {
+/// Blocking: run off the UI thread.
+pub fn load(roots: &[PathBuf], picasa_dirs: &[PathBuf]) -> Library {
     let mut seen = HashSet::new();
     let mut folders = Vec::new();
     for root in roots {
@@ -128,14 +123,60 @@ pub fn load(roots: &[PathBuf]) -> Library {
             }
         }
     }
-    Library::new(folders)
+    let mut central = BTreeMap::new();
+    for dir in picasa_dirs {
+        if let Ok(xml) = std::fs::read_to_string(dir.join("contacts/contacts.xml")) {
+            central.extend(picasa_format::contacts::parse(&xml));
+        }
+    }
+    Library::new(folders, central)
+}
+
+/// Where Picasa keeps its data on this machine, if it was ever installed:
+/// its usual place on Windows, or inside a Wine prefix elsewhere.
+/// `MOSAIC_PICASA_DIR` names another place.
+pub fn find_picasa_dirs() -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = std::env::var_os("MOSAIC_PICASA_DIR")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    if let Some(local) = dirs::data_local_dir() {
+        candidates.push(local.join("Google/Picasa2"));
+    }
+    let prefixes = std::env::var_os("WINEPREFIX")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(dirs::home_dir().map(|home| home.join(".wine")));
+    for prefix in prefixes {
+        let Ok(users) = std::fs::read_dir(prefix.join("drive_c/users")) else {
+            continue;
+        };
+        for user in users.flatten() {
+            for layout in [
+                "AppData/Local/Google/Picasa2",
+                "Local Settings/Application Data/Google/Picasa2",
+            ] {
+                candidates.push(user.path().join(layout));
+            }
+        }
+    }
+    candidates.retain(|dir| dir.join("contacts/contacts.xml").is_file());
+    candidates.dedup();
+    candidates
 }
 
 impl Library {
-    pub fn new(folders: Vec<Folder>) -> Self {
-        let infos = folders.iter().map(folder_infos).collect();
+    pub fn new(folders: Vec<Folder>, central: BTreeMap<String, String>) -> Self {
+        let mut names: HashMap<String, String> = HashMap::new();
+        for meta in folders.iter().filter_map(|f| f.meta.as_ref()) {
+            names.extend(meta.contacts());
+        }
+        // The central list is current; a folder's copy can predate a rename.
+        names.extend(central);
+        let infos = folders.iter().map(|f| folder_infos(f, &names)).collect();
         let mut library = Library {
             folders,
+            names,
             infos,
             filter: Filter::default(),
             collections: Vec::new(),
@@ -171,16 +212,6 @@ impl Library {
         self.collections.iter().position(|c| &c.key == key)
     }
 
-    /// Display name of a person, from any folder that knows the contact.
-    pub fn person_name(&self, contact_id: &str) -> Option<String> {
-        self.folders
-            .iter()
-            .filter_map(|f| f.meta.as_ref())
-            .find_map(|m| m.contacts().remove(contact_id))
-    }
-
-    /// Changes a photo's entry in its folder's `.picasa.ini`.
-    ///
     /// The ini is re-read from disk first, so nothing written by another
     /// program since the scan is lost, and a file that cannot be read is
     /// never replaced by an empty one.
@@ -194,7 +225,13 @@ impl Library {
         change(&mut meta, &folder.photos[id.photo].file_name);
         meta.save(&folder.path)?;
         folder.meta = Some(meta);
-        self.infos[id.folder] = folder_infos(folder);
+        self.names.extend(
+            meta_names(folder)
+                .into_iter()
+                .filter(|(id, _)| !self.names.contains_key(id))
+                .collect::<Vec<_>>(),
+        );
+        self.infos[id.folder] = folder_infos(folder, &self.names);
         self.rebuild();
         Ok(())
     }
@@ -228,8 +265,6 @@ impl Library {
             .collect();
     }
 
-    /// Starred Photos, the albums and the people, each gathered across every
-    /// folder and sorted by name. Not filtered yet.
     fn albums_and_people(&self) -> Vec<Collection> {
         let all = self.folders.iter().enumerate().flat_map(|(folder, f)| {
             (0..f.photos.len()).map(move |photo| PhotoId { folder, photo })
@@ -245,8 +280,8 @@ impl Library {
             for token in &info.albums {
                 albums.entry(token).or_default().push(id);
             }
-            for contact in &info.people {
-                let photos = people.entry(contact).or_default();
+            for name in &info.people {
+                let photos = people.entry(name).or_default();
                 if photos.last() != Some(&id) {
                     photos.push(id);
                 }
@@ -254,7 +289,6 @@ impl Library {
         }
 
         let mut album_meta: HashMap<String, (String, Option<NaiveDate>)> = HashMap::new();
-        let mut names: HashMap<String, String> = HashMap::new();
         for meta in self.folders.iter().filter_map(|f| f.meta.as_ref()) {
             for album in meta.albums() {
                 let date = album
@@ -265,7 +299,6 @@ impl Library {
                     album_meta.entry(album.token).or_insert((name, date));
                 }
             }
-            names.extend(meta.contacts());
         }
 
         let collection = |key, kind, title, date, photos| Collection {
@@ -301,22 +334,18 @@ impl Library {
             out.push(collection(key, Kind::Album, name, date, photos));
         }
 
-        let mut sorted: BTreeMap<(String, &str), Vec<PhotoId>> = BTreeMap::new();
-        for (contact, photos) in people {
-            if let Some(name) = names.get(contact) {
-                sorted.insert((name.to_lowercase(), contact), photos);
-            }
-        }
-        for ((_, contact), photos) in sorted {
-            let key = Key::Person(contact.to_owned());
-            let name = names[contact].clone();
-            out.push(collection(key, Kind::Person, name, None, photos));
+        // One entry per name: Picasa gave the same person a new id whenever
+        // its database was rebuilt, so ids alone would split people up.
+        let mut sorted: Vec<(&str, Vec<PhotoId>)> = people.into_iter().collect();
+        sorted.sort_by_key(|(name, _)| (name.to_lowercase(), *name));
+        for (name, photos) in sorted {
+            let key = Key::Person(name.to_owned());
+            out.push(collection(key, Kind::Person, name.to_owned(), None, photos));
         }
         out
     }
 
-    /// One collection per folder, newest first, as Picasa lists them. Not
-    /// filtered yet.
+    /// Newest first, as Picasa lists them.
     fn folder_collections(&self) -> Vec<Collection> {
         let mut order: Vec<(usize, Option<NaiveDate>)> = self
             .folders
@@ -354,7 +383,7 @@ impl Library {
             .collect()
     }
 
-    /// Rows of the left-hand list. `collapsed` is indexed like [`Kind::ALL`].
+    /// `collapsed` is indexed like [`Kind::ALL`].
     pub fn sidebar_rows(&self, collapsed: [bool; 3]) -> Vec<SidebarRow> {
         let mut rows = Vec::new();
         for (group, kind) in Kind::ALL.into_iter().enumerate() {
@@ -383,7 +412,6 @@ impl Library {
         rows
     }
 
-    /// Rows of the thumbnail view when each row fits `columns` thumbnails.
     pub fn lightbox_rows(&self, columns: usize) -> Vec<Row> {
         let columns = columns.max(1);
         let mut rows = Vec::new();
@@ -404,7 +432,11 @@ impl Library {
     }
 }
 
-fn folder_infos(folder: &Folder) -> Vec<PhotoInfo> {
+fn meta_names(folder: &Folder) -> BTreeMap<String, String> {
+    folder.meta.as_ref().map_or_default(FolderMeta::contacts)
+}
+
+fn folder_infos(folder: &Folder, names: &HashMap<String, String>) -> Vec<PhotoInfo> {
     let Some(meta) = &folder.meta else {
         return folder
             .photos
@@ -440,16 +472,26 @@ fn folder_infos(folder: &Folder) -> Vec<PhotoInfo> {
                 let name = filter
                     .description()
                     .map_or_else(|| filter.name.clone(), str::to_owned);
-                edit_names.push((name, filter.name == "crop64"));
+                edit_names.push((name, matches!(filter.name.as_str(), "crop64" | "crop")));
+            }
+            if image.has_text() {
+                edit_names.push(("Text".to_owned(), false));
+            }
+            // A face whose contact has no name anywhere is left out, like the
+            // ones Picasa detected but nobody named.
+            let mut people: Vec<String> = Vec::new();
+            for face in &faces {
+                if face.contact_id != UNKNOWN_CONTACT
+                    && let Some(name) = names.get(&face.contact_id)
+                    && !people.contains(name)
+                {
+                    people.push(name.clone());
+                }
             }
             PhotoInfo {
                 starred: image.starred(),
                 has_faces: !faces.is_empty(),
-                people: faces
-                    .into_iter()
-                    .map(|f| f.contact_id)
-                    .filter(|id| id != UNKNOWN_CONTACT)
-                    .collect(),
+                people,
                 albums: image
                     .album_tokens()
                     .into_iter()
@@ -464,8 +506,6 @@ fn folder_infos(folder: &Folder) -> Vec<PhotoInfo> {
         .collect()
 }
 
-/// The date Picasa recorded for the folder, else that of its oldest photo
-/// (the oldest, because editing a photo makes it look newer than the event).
 fn folder_date(folder: &Folder) -> Option<NaiveDate> {
     let recorded = folder
         .meta
@@ -473,10 +513,18 @@ fn folder_date(folder: &Folder) -> Option<NaiveDate> {
         .and_then(|m| m.doc.section("Picasa")?.get("date"))
         .and_then(|d| d.trim().parse::<f64>().ok())
         .and_then(ole_date);
-    recorded.or_else(|| {
-        let oldest = folder.photos.iter().map(|p| p.modified).min()?;
-        Some(DateTime::<Local>::from(oldest).date_naive())
-    })
+    recorded
+        .or_else(|| {
+            let first = folder.photos.first()?;
+            let taken = mosaic_library::metadata::read(&first.path).ok()?.taken?;
+            Some(taken.date())
+        })
+        // Else the oldest file: editing a photo makes it look newer than
+        // the event, never older.
+        .or_else(|| {
+            let oldest = folder.photos.iter().map(|p| p.modified).min()?;
+            Some(DateTime::<Local>::from(oldest).date_naive())
+        })
 }
 
 /// Picasa stores dates as days since 30 December 1899 (the OLE convention).
@@ -533,7 +581,6 @@ pub fn save_roots(file: &Path, roots: &[PathBuf]) -> io::Result<()> {
 pub(crate) mod tests {
     use super::*;
 
-    /// Builds root/2011 Estiu (3 photos, ini) and root/Altres (1 photo, no ini).
     pub(crate) fn sample_library(root: &Path) -> Library {
         let estiu = root.join("estiu");
         let altres = root.join("altres");
@@ -559,7 +606,7 @@ pub(crate) mod tests {
              [platja.jpg]\r\ncaption=A la platja\r\nfilters=enhance=1;\r\n",
         )
         .unwrap();
-        load(&[root.to_owned()])
+        load(&[root.to_owned()], &[])
     }
 
     pub(crate) fn temp_dir(name: &str) -> PathBuf {
@@ -582,7 +629,6 @@ pub(crate) mod tests {
         let dir = temp_dir("model");
         let mut library = sample_library(&dir);
 
-        // Albums, then people, then folders; the dated folder is listed first.
         assert_eq!(
             titles(&library),
             [
@@ -618,7 +664,6 @@ pub(crate) mod tests {
         assert_eq!(sidebar[4], SidebarRow::Group(Kind::Folder, 2));
         assert!(matches!(sidebar[5], SidebarRow::Year(_)));
 
-        // Search matches captions and file names; a matching title keeps the lot.
         library.set_filter(Filter {
             query: "PLATJA".into(),
             ..Filter::default()
@@ -636,7 +681,6 @@ pub(crate) mod tests {
         assert_eq!(library.collections.last().unwrap().photos.len(), 1);
         library.set_filter(Filter::default());
 
-        // Starring writes the ini and shows up everywhere at once.
         let gat = library.collections[3].photos[0];
         library
             .update_meta(gat, |meta, name| meta.set_starred(name, true))
@@ -657,6 +701,78 @@ pub(crate) mod tests {
         assert!(!ini.contains("[IMG_0001.JPG]"));
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn people_are_merged_by_name_and_renamed_centrally() {
+        let dir = temp_dir("people");
+        for folder in ["one", "two", "three"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            image::RgbImage::new(8, 8)
+                .save(dir.join(folder).join("p.jpg"))
+                .unwrap();
+        }
+        // The same person under two ids, and one under a name since changed.
+        let ini = |id: &str, name: &str| {
+            format!(
+                "[Contacts2]\r\n{id}={name};;\r\n[p.jpg]\r\nfaces=rect64(1),{id};rect64(2),ffffffffffffffff;rect64(3),dead\r\n"
+            )
+        };
+        std::fs::write(dir.join("one/.picasa.ini"), ini("aa", "Anna")).unwrap();
+        std::fs::write(dir.join("two/.picasa.ini"), ini("bb", "Anna")).unwrap();
+        std::fs::write(dir.join("three/.picasa.ini"), ini("cc", "Old name")).unwrap();
+        let picasa = dir.join("Picasa2");
+        std::fs::create_dir_all(picasa.join("contacts")).unwrap();
+        std::fs::write(
+            picasa.join("contacts/contacts.xml"),
+            r#"<contacts><contact id="cc" name="New name"/></contacts>"#,
+        )
+        .unwrap();
+
+        let library = load(std::slice::from_ref(&dir), &[picasa]);
+        let people: Vec<_> = library
+            .collections
+            .iter()
+            .filter(|c| c.kind == Kind::Person)
+            .map(|c| (c.title.as_str(), c.photos.len()))
+            .collect();
+        assert_eq!(people, [("Anna", 2), ("New name", 1)]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Loads a real library and reports its size and how long it took. Needs
+    /// `MOSAIC_SAMPLES_TREE` (a photo tree) and optionally `MOSAIC_PICASA_DIR`.
+    #[test]
+    fn real_library_loads() {
+        let Some(tree) = std::env::var_os("MOSAIC_SAMPLES_TREE").map(PathBuf::from) else {
+            return;
+        };
+        let start = std::time::Instant::now();
+        let mut library = load(&[tree], &find_picasa_dirs());
+        let loaded = start.elapsed();
+        let count = |kind| {
+            library
+                .collections
+                .iter()
+                .filter(|c| c.kind == kind)
+                .count()
+        };
+        eprintln!(
+            "{} photos, {} folders, {} albums, {} people; loaded in {loaded:.2?}",
+            library.photo_count(),
+            count(Kind::Folder),
+            count(Kind::Album),
+            count(Kind::Person),
+        );
+        let start = std::time::Instant::now();
+        library.set_filter(Filter {
+            query: "a".into(),
+            ..Filter::default()
+        });
+        eprintln!("filtered in {:.2?}", start.elapsed());
+        let rows = library.lightbox_rows(6).len();
+        let sidebar = library.sidebar_rows([false; 3]).len();
+        eprintln!("{rows} thumbnail rows, {sidebar} list rows");
     }
 
     #[test]

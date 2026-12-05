@@ -1,5 +1,3 @@
-//! Drives the real window headlessly: clicks, keys, and what ends up on disk.
-//!
 //! Set `MOSAIC_SCREENSHOTS` to a directory to also save pictures of the
 //! window at each stage (needs a GPU; skipped with a note if there is none).
 
@@ -45,7 +43,6 @@ fn picture(width: u32, height: u32, seed: u32) -> RgbImage {
     })
 }
 
-/// Three folders from different years, one with Picasa data.
 fn build_library(root: &Path) {
     let mut seed = 0;
     for (folder, count, ini) in [
@@ -103,6 +100,14 @@ impl Fixture {
             init(cx);
         });
         let cache = dir.join("cache");
+        // Picasa's central list knows Maria under a newer name.
+        let picasa = dir.join("Picasa2");
+        std::fs::create_dir_all(picasa.join("contacts")).unwrap();
+        std::fs::write(
+            picasa.join("contacts/contacts.xml"),
+            r#"<contacts><contact id="8e62398ebda8c1a5" name="Maria Sim&#xF3;"/></contacts>"#,
+        )
+        .unwrap();
         let (window, view) = cx
             .update(|cx| {
                 gpui_kit::open_window(
@@ -116,7 +121,15 @@ impl Fixture {
                         ..Default::default()
                     },
                     cx,
-                    |window, cx| cx.new(|cx| MosaicApp::new(vec![photos], None, cache, window, cx)),
+                    |window, cx| {
+                        let config = Config {
+                            roots: vec![photos],
+                            roots_file: None,
+                            cache_dir: cache,
+                            picasa_dirs: vec![picasa],
+                        };
+                        cx.new(|cx| MosaicApp::new(config, window, cx))
+                    },
                 )
             })
             .unwrap();
@@ -179,8 +192,6 @@ impl Drop for Fixture {
     }
 }
 
-/// Clicks a collection in the left-hand list, which scrolls it to the top,
-/// and returns the row of the thumbnail view holding its first photos.
 fn show(fx: &mut Fixture, title: &str) -> usize {
     let sidebar_row = fx.read(|view| {
         let collection = view
@@ -228,17 +239,15 @@ fn library_view_selects_stars_and_rotates() {
         [
             "Starred Photos",
             "Millors fotos",
-            "Maria",
+            "Maria Simó",
             "Varis",
             "Nadal 2014",
             "Estiu a la Costa Brava"
         ]
     );
-    // It opens on the folders, with the list on the left following along.
     assert_eq!(fx.read(|view| view.current.clone()), Some(Key::Folder(2)));
     fx.shot("1-library");
 
-    // Click, then ctrl-click: two photos of "Varis" in the tray.
     let row = show(&mut fx, "Varis");
     fx.act(|window, cx| window.click(("thumb", row * 1000), cx));
     assert_eq!(fx.read(|view| view.selected.len()), 1);
@@ -251,7 +260,6 @@ fn library_view_selects_stars_and_rotates() {
     });
     assert_eq!(fx.read(|view| view.selected.len()), 2);
 
-    // The star button stars both, on disk, and they join Starred Photos.
     assert_eq!(fx.ini("Varis"), "");
     fx.act(|window, cx| window.click("star", cx));
     assert_eq!(
@@ -262,11 +270,9 @@ fn library_view_selects_stars_and_rotates() {
     assert_eq!(fx.read(|view| view.error.clone()), None);
     fx.shot("2-selected-and-starred");
 
-    // Pressing it again, with everything starred, removes the stars and the file's entries.
     fx.act(|window, cx| window.click("star", cx));
     assert_eq!(fx.ini("Varis"), "");
 
-    // Rotation is added to what Picasa already recorded.
     let row = show(&mut fx, "Estiu a la Costa Brava");
     assert_eq!(fx.read(|view| view.current.clone()), Some(Key::Folder(0)));
     fx.act(|window, cx| window.click(("thumb", row * 1000 + 3), cx));
@@ -278,7 +284,6 @@ fn library_view_selects_stars_and_rotates() {
     fx.act(|window, cx| window.click("rotate-ccw", cx));
     assert!(fx.ini("2011 Estiu").contains("rotate=rotate(1)"));
 
-    // The starred filter leaves only starred photos; the search narrows further.
     fx.act(|window, cx| window.click("filter-starred", cx));
     assert_eq!(fx.read(|view| view.library.photo_count()), 28);
     let shown: usize = fx.read(|view| {
@@ -320,11 +325,9 @@ fn viewer_opens_steps_and_closes() {
     fx.act(|window, cx| window.click("previous", cx));
     fx.act(|window, cx| window.press("left", cx));
     assert_eq!(shown(&mut fx).0, "foto_01.jpg");
-    // At the first photo, stepping back stays put.
     fx.act(|window, cx| window.press("left", cx));
     assert_eq!(shown(&mut fx).0, "foto_01.jpg");
 
-    // Rotating in the viewer reloads the picture turned.
     fx.act(|window, cx| window.click("rotate-cw", cx));
     assert_eq!(shown(&mut fx).1, Some((150, 200)));
     fx.act(|window, cx| window.click("rotate-ccw", cx));
@@ -333,7 +336,6 @@ fn viewer_opens_steps_and_closes() {
     fx.act(|window, cx| window.press("escape", cx));
     assert!(fx.read(|view| view.viewer.is_none()));
 
-    // Clicking a list entry brings its collection to the top.
     show(&mut fx, "Nadal 2014");
     assert_eq!(fx.read(|view| view.current.clone()), Some(Key::Folder(1)));
 }

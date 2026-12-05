@@ -1,5 +1,3 @@
-//! Picasa's `rect64(...)` rectangle encoding, used for crops and faces.
-
 use std::fmt;
 
 /// A rectangle relative to the image: each edge is a 16-bit fraction of the
@@ -37,7 +35,6 @@ impl Rect64 {
         })
     }
 
-    /// The bare hex form, without the `rect64(...)` wrapper.
     #[must_use]
     pub fn to_hex(self) -> String {
         let v = u64::from(self.left) << 48
@@ -47,7 +44,6 @@ impl Rect64 {
         format!("{v:x}")
     }
 
-    /// Edges as fractions in `0.0..=1.0`: `(left, top, right, bottom)`.
     #[must_use]
     pub fn to_fractions(self) -> (f32, f32, f32, f32) {
         let f = |v: u16| f32::from(v) / f32::from(u16::MAX);
@@ -57,7 +53,8 @@ impl Rect64 {
     /// Pixel rectangle `(x, y, width, height)` for an image of the given size.
     #[must_use]
     pub fn to_pixels(self, width: u32, height: u32) -> (u32, u32, u32, u32) {
-        // Exact integer arithmetic, rounding to the nearest pixel.
+        // Integers, because `f32` cannot hold every pixel position of a large
+        // photo exactly.
         let scale = |edge: u16, length: u32| {
             let max = u64::from(u16::MAX);
             let pixel = (u64::from(edge) * u64::from(length) + max / 2) / max;

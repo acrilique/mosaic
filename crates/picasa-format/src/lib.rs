@@ -1,20 +1,15 @@
-//! Reader and writer for the metadata Picasa stores next to photos.
-//!
 //! Picasa keeps a `.picasa.ini` (older versions: `Picasa.ini`) in every photo
 //! folder. It records stars, edits, crops, face regions and album membership.
 //!
-//! The crate is layered:
+//! Anything not understood is kept byte-for-byte, so a file can be changed
+//! and written back without destroying data that real Picasa still relies on.
 //!
-//! - [`ini`]: a lossless document model. Anything not understood is kept
-//!   byte-for-byte, so a file can be changed and written back without
-//!   destroying data that real Picasa still relies on.
-//! - [`rect`], [`filters`]: decoders for the value encodings Picasa uses.
-//! - [`folder`]: a typed view of one folder's metadata.
-//!
-//! The format knowledge here comes from community documentation, not from a
-//! specification. Treat the typed accessors as best-effort until they have
-//! been checked against a real library.
+//! The format knowledge here comes from community documentation, checked
+//! against a real library of 1,300 ini files written by Picasa 3.9 over
+//! fifteen years. `tests/fixtures/real_test_folder.picasa.ini` is one of
+//! those files, with only the person's name changed.
 
+pub mod contacts;
 pub mod filters;
 pub mod folder;
 pub mod ini;

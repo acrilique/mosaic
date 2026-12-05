@@ -21,7 +21,9 @@ impl Filter {
         self.args.get(index)?.parse().ok()
     }
 
-    /// The crop rectangle, if this is a `crop64` filter.
+    /// The crop rectangle, if this is a `crop64` filter. (The older `crop`
+    /// filter holds pixel positions; the image's `crop=` key has the same
+    /// rectangle in the usual form.)
     #[must_use]
     pub fn crop(&self) -> Option<Rect64> {
         if self.name != "crop64" {
@@ -30,25 +32,29 @@ impl Filter {
         Rect64::parse(self.args.get(1)?)
     }
 
-    /// Human-readable name of the edit, for the filters the community has
-    /// identified. `None` means we don't know what it does yet.
     #[must_use]
     pub fn description(&self) -> Option<&'static str> {
         Some(match self.name.as_str() {
-            "crop64" => "Crop",
+            "crop64" | "crop" => "Crop",
             "tilt" => "Straighten",
             "redeye" => "Red-eye removal",
             "enhance" => "I'm Feeling Lucky",
             "autolight" => "Auto contrast",
             "autocolor" => "Auto colour",
             "retouch" => "Retouch",
-            "finetune2" => "Tuning (fill light, highlights, shadows, colour temperature)",
+            "finetune2" | "finetune" => {
+                "Tuning (fill light, highlights, shadows, colour temperature)"
+            }
             "fill" => "Fill light",
-            "unsharp2" => "Sharpen",
+            "unsharp2" | "unsharp" => "Sharpen",
             "sepia" => "Sepia",
             "bw" => "Black and white",
             "warm" => "Warmify",
-            "grain2" => "Film grain",
+            "grain2" | "grain" => "Film grain",
+            "Holga" => "Holga-ish",
+            "Lomo" => "Lomo-ish",
+            "Vignette" => "Vignette",
+            "IR" => "Infrared film",
             "tint" => "Tint",
             "sat" => "Saturation",
             "radblur" => "Soft focus",

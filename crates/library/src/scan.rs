@@ -1,9 +1,9 @@
-//! Finds photo folders under a root, the way Picasa's folder list shows them.
-
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use picasa_format::FolderMeta;
+use picasa_format::folder::ORIGINALS_DIRS;
 
 /// Extensions (lowercase) of the formats we can decode.
 pub const PHOTO_EXTENSIONS: [&str; 9] = [
@@ -16,20 +16,20 @@ pub struct Photo {
     pub file_name: String,
     pub modified: SystemTime,
     pub size: u64,
+    /// The untouched file Picasa set aside when an edit was saved into this
+    /// one, if there is one.
+    pub original: Option<PathBuf>,
 }
 
-/// A directory that directly contains at least one photo.
 #[derive(Debug, Clone)]
 pub struct Folder {
     pub path: PathBuf,
-    /// Picasa's metadata for the folder, if it left any.
     pub meta: Option<FolderMeta>,
     /// Sorted by file name.
     pub photos: Vec<Photo>,
 }
 
 impl Folder {
-    /// Name to show: the one given in Picasa, else the directory name.
     pub fn display_name(&self) -> String {
         if let Some(name) = self.meta.as_ref().and_then(FolderMeta::name) {
             return name.to_owned();
@@ -41,11 +41,10 @@ impl Folder {
     }
 }
 
-/// Walks `root` recursively and returns every folder holding photos, sorted
-/// by path. Hidden directories are skipped (which covers Picasa's
-/// `.picasaoriginals` backups) and symlinked directories are not followed.
-/// Unreadable directories are skipped silently: a partial library is more
-/// useful than none.
+/// Hidden directories are skipped, which covers Picasa's `.picasaoriginals`
+/// backups, and symlinked directories are not followed. Unreadable
+/// directories are skipped silently: a partial library is more useful than
+/// none.
 #[must_use]
 pub fn scan(root: &Path) -> Vec<Folder> {
     let mut folders = Vec::new();
@@ -87,6 +86,7 @@ fn walk(dir: &Path, out: &mut Vec<Folder>) {
             file_name,
             modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
             size: meta.len(),
+            original: None,
         });
     }
 
@@ -94,6 +94,10 @@ fn walk(dir: &Path, out: &mut Vec<Folder>) {
         return;
     }
     photos.sort_by(|a, b| a.file_name.cmp(&b.file_name));
+    let originals = originals(dir);
+    for photo in &mut photos {
+        photo.original = originals.get(&photo.file_name.to_lowercase()).cloned();
+    }
     out.push(Folder {
         path: dir.to_owned(),
         meta: FolderMeta::load(dir).ok().flatten(),
@@ -105,4 +109,21 @@ fn is_photo(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| PHOTO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+fn originals(dir: &Path) -> HashMap<String, PathBuf> {
+    let mut found = HashMap::new();
+    // Only the hidden directory: a visible `Originals` folder (which very
+    // old versions used) is scanned as a folder of its own, so its photos
+    // are still reachable.
+    let Ok(entries) = std::fs::read_dir(dir.join(ORIGINALS_DIRS[0])) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if is_photo(&path) {
+            found.insert(entry.file_name().to_string_lossy().to_lowercase(), path);
+        }
+    }
+    found
 }

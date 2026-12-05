@@ -1,6 +1,3 @@
-//! The bottom of the window: the status line, then the photo tray, the star
-//! and rotate buttons, and the thumbnail-size slider.
-
 use chrono::{DateTime, Local};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::slider::Slider;

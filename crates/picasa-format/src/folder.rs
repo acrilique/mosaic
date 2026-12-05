@@ -1,5 +1,3 @@
-//! Typed view of one folder's `.picasa.ini`.
-
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,7 +17,6 @@ pub const UNKNOWN_CONTACT: &str = "ffffffffffffffff";
 
 const ALBUM_PREFIX: &str = ".album:";
 
-/// Sections that describe the folder itself, not an image in it.
 fn is_image_section(name: &str) -> bool {
     !(name.starts_with(ALBUM_PREFIX)
         || matches!(name, "Picasa" | "Contacts" | "Contacts2" | "encoding"))
@@ -41,13 +38,11 @@ pub struct Face {
     pub contact_id: String,
 }
 
-/// The metadata Picasa stored for one photo folder.
 #[derive(Debug, Clone, Default)]
 pub struct FolderMeta {
     /// The underlying document. Everything, including keys this crate does
     /// not understand, is reachable (and preserved) through it.
     pub doc: IniDocument,
-    /// Where it was loaded from, if it was.
     pub path: Option<PathBuf>,
 }
 
@@ -60,11 +55,6 @@ impl FolderMeta {
         }
     }
 
-    /// Loads the folder's ini file. `Ok(None)` if the folder has none.
-    ///
-    /// # Errors
-    ///
-    /// If an ini file exists but cannot be read.
     pub fn load(dir: &Path) -> io::Result<Option<Self>> {
         for name in INI_NAMES {
             let path = dir.join(name);
@@ -82,12 +72,7 @@ impl FolderMeta {
         Ok(None)
     }
 
-    /// Writes to `dir`, reusing the file name it was loaded from if any.
     /// Goes through a temporary file so a crash cannot leave a half-written ini.
-    ///
-    /// # Errors
-    ///
-    /// If the file cannot be written; the existing one is then left as it was.
     pub fn save(&self, dir: &Path) -> io::Result<()> {
         let name = self
             .path
@@ -99,7 +84,6 @@ impl FolderMeta {
         std::fs::rename(&tmp, dir.join(name))
     }
 
-    /// The folder's display name in Picasa, if it was renamed there.
     #[must_use]
     pub fn name(&self) -> Option<&str> {
         self.doc.section("Picasa")?.get("name")
@@ -110,7 +94,6 @@ impl FolderMeta {
         self.doc.section("Picasa")?.get("description")
     }
 
-    /// Every file that has metadata. Files without any are simply absent.
     pub fn images(&self) -> impl Iterator<Item = ImageMeta<'_>> {
         self.doc
             .sections()
@@ -118,8 +101,8 @@ impl FolderMeta {
             .map(|section| ImageMeta { section })
     }
 
-    /// Looks a file up by name. Picasa ran on case-insensitive file systems,
-    /// so a differently-cased match is accepted when there is no exact one.
+    /// Picasa ran on case-insensitive file systems, so a differently-cased
+    /// match is accepted when there is no exact one.
     #[must_use]
     pub fn image(&self, file_name: &str) -> Option<ImageMeta<'_>> {
         if !is_image_section(file_name) {
@@ -134,7 +117,6 @@ impl FolderMeta {
         Some(ImageMeta { section })
     }
 
-    /// Albums that have at least one image in this folder.
     #[must_use]
     pub fn albums(&self) -> Vec<Album> {
         self.doc
@@ -150,28 +132,29 @@ impl FolderMeta {
             .collect()
     }
 
-    /// Contact id to display name, for the people tagged in this folder.
+    /// These are the names at the time Picasa last wrote the file; a later
+    /// rename only reaches `contacts.xml` (see [`crate::contacts`]), which
+    /// should win when both know an id.
     #[must_use]
     pub fn contacts(&self) -> BTreeMap<String, String> {
-        let mut out = BTreeMap::new();
-        for section in ["Contacts", "Contacts2"] {
-            let Some(section) = self.doc.section(section) else {
-                continue;
-            };
-            for (id, value) in section.iter() {
-                // Value is `Name;;` (further fields are unused in practice).
-                let name = value.split(';').next().unwrap_or("");
-                out.insert(id.to_owned(), name.to_owned());
-            }
-        }
-        out
+        // Only `[Contacts2]` holds names (`id=Name;;`). The older
+        // `[Contacts]` section maps ids to an online account and has none.
+        let Some(section) = self.doc.section("Contacts2") else {
+            return BTreeMap::new();
+        };
+        section
+            .iter()
+            .filter_map(|(id, value)| {
+                let name = value.split(';').next().unwrap_or("").trim();
+                (!name.is_empty()).then(|| (id.to_owned(), name.to_owned()))
+            })
+            .collect()
     }
 
     pub fn set_starred(&mut self, file_name: &str, starred: bool) {
         self.set_key(file_name, "star", starred.then_some("yes"));
     }
 
-    /// Sets the rotation in clockwise quarter turns; 0 removes it.
     pub fn set_rotation(&mut self, file_name: &str, quarter_turns: u8) {
         let value = format!("rotate({})", quarter_turns % 4);
         self.set_key(
@@ -181,8 +164,7 @@ impl FolderMeta {
         );
     }
 
-    /// Sets or (with `None`) removes one key of an image. An image left with
-    /// no keys loses its section, as in files Picasa writes.
+    /// An image left with no keys loses its section, as in files Picasa writes.
     fn set_key(&mut self, file_name: &str, key: &str, value: Option<&str>) {
         // Reuse the section Picasa already has, even if its case differs.
         let name = match self.image(file_name) {
@@ -203,7 +185,6 @@ impl FolderMeta {
     }
 }
 
-/// Metadata of a single file, borrowed from its folder.
 #[derive(Debug, Clone, Copy)]
 pub struct ImageMeta<'a> {
     section: &'a Section,
@@ -215,7 +196,6 @@ impl<'a> ImageMeta<'a> {
         self.section.name()
     }
 
-    /// Raw access, for keys without a typed accessor.
     #[must_use]
     pub fn section(&self) -> &'a Section {
         self.section
@@ -238,18 +218,27 @@ impl<'a> ImageMeta<'a> {
         self.section.get("caption")
     }
 
-    /// Clockwise quarter turns (0 to 3), from `rotate=rotate(N)`.
+    /// Clockwise quarter turns (0 to 3), from `rotate=rotate(N)`. Picasa
+    /// also writes negative counts: `rotate(-1)` is one turn anticlockwise.
     #[must_use]
     pub fn rotation(&self) -> u8 {
-        self.section
+        let turns = self
+            .section
             .get("rotate")
             .and_then(|v| {
                 v.strip_prefix("rotate(")?
                     .strip_suffix(')')?
-                    .parse::<u8>()
+                    .parse::<i32>()
                     .ok()
             })
-            .map_or(0, |n| n % 4)
+            .unwrap_or(0);
+        u8::try_from(turns.rem_euclid(4)).unwrap_or(0)
+    }
+
+    /// Whether Picasa drew text on the picture (its Text tool).
+    #[must_use]
+    pub fn has_text(&self) -> bool {
+        self.section.get("textactive") == Some("1") && self.section.get("text").is_some()
     }
 
     #[must_use]
@@ -257,7 +246,6 @@ impl<'a> ImageMeta<'a> {
         Rect64::parse(self.section.get("crop")?)
     }
 
-    /// Edits in the order they are applied. Empty if the image is unedited.
     pub fn filters(&self) -> Vec<Filter> {
         self.section.get("filters").map_or_default(filters::parse)
     }
@@ -280,7 +268,6 @@ impl<'a> ImageMeta<'a> {
             .collect()
     }
 
-    /// Tokens of the albums this image belongs to.
     #[must_use]
     pub fn album_tokens(&self) -> Vec<&'a str> {
         self.section

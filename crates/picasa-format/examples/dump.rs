@@ -1,9 +1,7 @@
-//! Walks a photo tree and prints what was understood from each `.picasa.ini`.
-//!
 //!     cargo run -p picasa-format --example dump -- /path/to/photos
 //!
-//! Read-only. The summary at the end lists keys and filters this crate has no
-//! typed support for, which is what to look at when checking a real library.
+//! The summary lists keys and filters without typed support: what to look at
+//! when checking a real library.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -11,8 +9,19 @@ use std::path::Path;
 use picasa_format::FolderMeta;
 use picasa_format::folder::{ORIGINALS_DIRS, UNKNOWN_CONTACT};
 
-const KNOWN_KEYS: [&str; 8] = [
-    "star", "hidden", "caption", "rotate", "crop", "filters", "faces", "albums",
+/// Keys Picasa keeps for its own bookkeeping, which we carry but never use.
+const IGNORED_KEYS: [&str; 7] = [
+    "backuphash",
+    "moddate",
+    "width",
+    "height",
+    "redo",
+    "screensaver",
+    "textactive",
+];
+
+const KNOWN_KEYS: [&str; 9] = [
+    "text", "star", "hidden", "caption", "rotate", "crop", "filters", "faces", "albums",
 ];
 
 #[derive(Default)]
@@ -148,7 +157,8 @@ fn print_folder(dir: &Path, meta: &FolderMeta, totals: &mut Totals) {
         }
 
         for (key, _) in image.section().iter() {
-            if !KNOWN_KEYS.contains(&key) {
+            let ignored = IGNORED_KEYS.contains(&key) || key.starts_with("IIDLIST_");
+            if !ignored && !KNOWN_KEYS.contains(&key) {
                 *totals.unknown_keys.entry(key.to_owned()).or_default() += 1;
             }
         }

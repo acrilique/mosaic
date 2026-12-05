@@ -66,7 +66,6 @@ fn starring_changes_only_the_star() {
     assert!(meta.image("IMG_0002.JPG").unwrap().starred());
     assert!(meta.image("new.jpg").unwrap().starred());
 
-    // Undoing both edits restores the original bytes, unknown keys included.
     meta.set_starred("IMG_0002.JPG", false);
     meta.set_starred("new.jpg", false);
     assert_eq!(meta.doc.to_bytes(), SAMPLE);
@@ -102,4 +101,93 @@ fn save_and_load() {
     assert!(loaded.image("IMG_0002.JPG").unwrap().starred());
     assert_eq!(loaded.doc, meta.doc);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A folder made in Picasa 3.9 for this purpose: `a` rotated clockwise, `b`
+/// cropped then rotated, `c` cropped, `d` starred, given text, a face and an
+/// album. Picasa's own exports of these confirmed what each value means.
+const REAL: &[u8] = include_bytes!("fixtures/real_test_folder.picasa.ini");
+
+#[test]
+fn real_picasa_folder() {
+    let meta = FolderMeta::parse(REAL);
+    assert_eq!(meta.doc.to_bytes(), REAL);
+
+    assert_eq!(meta.image("a.jpg").unwrap().rotation(), 1);
+
+    let b = meta.image("b.jpg").unwrap();
+    assert_eq!(b.rotation(), 1);
+    // Leading zeros are dropped: the top-left corner is at 0,0.
+    let crop = b.crop().unwrap();
+    assert_eq!(
+        (crop.left, crop.top, crop.right, crop.bottom),
+        (0, 0, 0x983f, 0x84cb)
+    );
+    assert_eq!(b.filters()[0].crop(), Some(crop));
+    // On the 1779x1201 original this is what Picasa exported, before turning.
+    assert_eq!(crop.to_pixels(1779, 1201), (0, 0, 1058, 623));
+
+    let d = meta.image("d.jpg").unwrap();
+    assert!(d.starred() && d.has_text());
+    assert!(!b.has_text());
+    assert_eq!(d.album_tokens(), ["076c4e124f7856ea3165a207549f7ba4"]);
+    assert_eq!(d.faces()[0].contact_id, "c644f22653451e15");
+    assert_eq!(meta.contacts()["c644f22653451e15"], "Test Person");
+    assert_eq!(meta.albums()[0].name.as_deref(), Some("Test"));
+    assert_eq!(meta.images().count(), 4);
+}
+
+#[test]
+fn rotation_counts_seen_in_real_files() {
+    for (value, turns) in [
+        ("rotate(0)", 0),
+        ("rotate(-1)", 3),
+        ("rotate(2)", 2),
+        ("junk", 0),
+    ] {
+        let ini = format!("[a.jpg]\r\nrotate={value}\r\n");
+        let meta = FolderMeta::parse(ini.as_bytes());
+        assert_eq!(meta.image("a.jpg").unwrap().rotation(), turns, "{value}");
+    }
+}
+
+#[test]
+fn old_contacts_section_has_no_names() {
+    let meta = FolderMeta::parse(
+        b"[Contacts]\r\naec0eb7d853c8a0d=someone_lh,22530c4189848370\r\n\
+          [Contacts2]\r\n8e62398ebda8c1a5=Maria;;\r\n",
+    );
+    let contacts = meta.contacts();
+    assert_eq!(contacts.len(), 1);
+    assert_eq!(contacts["8e62398ebda8c1a5"], "Maria");
+}
+
+/// Every ini of a real library must come back out byte for byte. Needs
+/// `MOSAIC_SAMPLES`, with the ini files anywhere under its `ini` folder.
+#[test]
+fn real_library_round_trips() {
+    let Some(samples) = std::env::var_os("MOSAIC_SAMPLES") else {
+        return;
+    };
+    let mut pending = vec![std::path::PathBuf::from(samples).join("ini")];
+    let (mut files, mut different) = (0, Vec::new());
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                files += 1;
+                let bytes = std::fs::read(&path).unwrap();
+                if FolderMeta::parse(&bytes).doc.to_bytes() != bytes {
+                    different.push(path);
+                }
+            }
+        }
+    }
+    eprintln!("{files} ini files checked");
+    assert!(
+        different.is_empty(),
+        "not reproduced exactly: {different:?}"
+    );
 }

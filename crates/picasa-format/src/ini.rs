@@ -1,11 +1,8 @@
-//! Lossless INI document model.
-//!
 //! Parsing never fails: lines that are not understood are kept verbatim.
 //! Writing an unmodified document reproduces the input bytes, provided the
 //! file used one line-ending style throughout (mixed endings are normalised
 //! to the first one seen).
 
-/// One `[name]` block and the lines under it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Section {
     name: String,
@@ -14,11 +11,7 @@ pub struct Section {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Entry {
-    KeyValue {
-        key: String,
-        value: String,
-    },
-    /// Blank line, comment, or anything else without an `=`.
+    KeyValue { key: String, value: String },
     Other(String),
 }
 
@@ -35,7 +28,6 @@ impl Section {
         &self.name
     }
 
-    /// Value of the first entry with this key.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&str> {
         self.entries.iter().find_map(|e| match e {
@@ -44,7 +36,6 @@ impl Section {
         })
     }
 
-    /// Replaces the value in place, or appends the key if it is new.
     pub fn set(&mut self, key: &str, value: &str) {
         for e in &mut self.entries {
             if let Entry::KeyValue { key: k, value: v } = e
@@ -60,7 +51,6 @@ impl Section {
         });
     }
 
-    /// Removes every entry with this key. Returns whether any existed.
     pub fn remove(&mut self, key: &str) -> bool {
         let before = self.entries.len();
         self.entries
@@ -75,7 +65,6 @@ impl Section {
         })
     }
 
-    /// True if the section holds no key/value entries.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.iter().next().is_none()
@@ -93,7 +82,6 @@ enum Encoding {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct IniDocument {
-    /// Lines before the first section header.
     preamble: Vec<String>,
     sections: Vec<Section>,
     crlf: bool,
@@ -213,7 +201,6 @@ impl IniDocument {
         self.sections.iter_mut().find(|s| s.name == name)
     }
 
-    /// Returns the section, appending an empty one if it does not exist.
     pub fn section_or_insert(&mut self, name: &str) -> &mut Section {
         let index = if let Some(i) = self.sections.iter().position(|s| s.name == name) {
             i

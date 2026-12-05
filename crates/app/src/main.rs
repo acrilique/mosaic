@@ -21,5 +21,10 @@ fn main() {
     } else {
         (args, None)
     };
-    ui::run(roots, roots_file, cache_dir);
+    ui::run(ui::Config {
+        roots,
+        roots_file,
+        cache_dir,
+        picasa_dirs: model::find_picasa_dirs(),
+    });
 }

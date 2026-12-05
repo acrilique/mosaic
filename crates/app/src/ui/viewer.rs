@@ -1,6 +1,3 @@
-//! The single-photo view: a details panel on the left, a filmstrip of the
-//! collection on top, and the photo with its caption filling the rest.
-
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -33,9 +30,14 @@ impl MosaicApp {
         let image = viewer.image.clone();
         let failed = viewer.failed;
         let pixels = viewer.pixels;
-        let caption = self.library.info(id).caption.clone();
+        // A JPEG's caption is inside the file; other formats keep it in the ini.
+        let caption = self
+            .library
+            .info(id)
+            .caption
+            .clone()
+            .or_else(|| viewer.meta.caption.clone());
 
-        // The room left for the picture once every bar has taken its share.
         let viewport = window.viewport_size();
         let room_width = (f32::from(viewport.width) - SIDEBAR_WIDTH - 2. * PICTURE_MARGIN).max(50.);
         let bars = MENU_HEIGHT
@@ -48,7 +50,6 @@ impl MosaicApp {
 
         let picture = match (image, pixels) {
             (Some(image), Some((w, h))) => {
-                // Fitted to the room, but never blown up past its real size.
                 let (w, h) = (w as f32, h as f32);
                 let (w, h) = fit(w, h, room_width.min(w), room_height.min(h));
                 img(ImageSource::Render(image))
@@ -116,15 +117,16 @@ impl MosaicApp {
                 .child(text)
         };
 
+        let meta = self.viewer.as_ref().map_or_default(|v| v.meta.clone());
         let mut facts = vec![format_size(photo.size)];
+        if let Some(taken) = meta.taken {
+            facts.push(format!("Taken {}", taken.format("%-d %B %Y, %H:%M")));
+        }
         if let Some((w, h)) = pixels {
             facts.insert(0, format!("{w} × {h} pixels"));
         }
-        let people: Vec<String> = info
-            .people
-            .iter()
-            .filter_map(|id| self.library.person_name(id))
-            .collect();
+        let people = info.people.clone();
+        let saved = photo.original.is_some();
 
         v_flex()
             .w(px(SIDEBAR_WIDTH))
@@ -154,6 +156,13 @@ impl MosaicApp {
                     .into_iter()
                     .map(|fact| div().text_color(color(MUTED)).child(fact)),
             )
+            .when(saved, |this| {
+                this.child(
+                    div()
+                        .text_color(color(MUTED))
+                        .child("Edited and saved in Picasa; the original is kept."),
+                )
+            })
             .child(heading("Edits made in Picasa"))
             .when(info.edit_names.is_empty(), |this| {
                 this.child(div().text_color(color(MUTED)).child("None"))
@@ -166,6 +175,10 @@ impl MosaicApp {
                         this.child(div().text_color(color(MUTED)).child("(not shown yet)"))
                     })
             }))
+            .when(!meta.tags.is_empty(), |this| {
+                this.child(heading("Tags"))
+                    .child(SharedString::from(meta.tags.join(", ")))
+            })
             .when(!people.is_empty(), |this| {
                 this.child(heading("People")).children(
                     people
@@ -175,7 +188,6 @@ impl MosaicApp {
             })
     }
 
-    /// Thumbnails of the photos around the current one, with arrows to step.
     fn render_filmstrip(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let strip = h_flex()
             .h(px(STRIP_HEIGHT))

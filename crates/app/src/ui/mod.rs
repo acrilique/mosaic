@@ -1,8 +1,4 @@
-//! The window. Laid out like Picasa's library: menus and a toolbar on top,
-//! the list of albums, people and folders on the left, every collection's
-//! thumbnails in one long scrolling view on the right, and the status line,
-//! photo tray and thumbnail-size slider along the bottom. Double-clicking a
-//! photo swaps the middle for the single-photo view.
+//! Laid out like Picasa's library window, which is what its users know.
 
 #![expect(
     clippy::cast_possible_truncation,
@@ -31,6 +27,8 @@ use gpui_kit::{
     Pixels, Render, RenderImage, Rgba, Size, Styled as _, Subscription, Task,
     UniformListScrollHandle, Window, WindowBounds, WindowOptions, actions, point, px, rgb, size,
 };
+
+use mosaic_library::Metadata;
 
 use crate::images::{self, ThumbStore};
 use crate::model::{self, Filter, Key, Library, PhotoId, Row, SidebarRow};
@@ -80,14 +78,13 @@ fn color(hex: u32) -> Rgba {
     rgb(hex)
 }
 
-/// The photo shown on its own, in place of the thumbnail view.
 struct Viewer {
     /// The collection it was opened from, which Previous and Next walk.
     key: Key,
     id: PhotoId,
     image: Option<Arc<RenderImage>>,
-    /// Real size of the photo, known once it is decoded.
     pixels: Option<(u32, u32)>,
+    meta: Metadata,
     failed: bool,
     /// Held so that dropping or replacing it abandons the load.
     task: Option<Task<()>>,
@@ -107,6 +104,7 @@ pub struct MosaicApp {
     roots: Vec<PathBuf>,
     /// Where `roots` is saved; `None` when they came from the command line.
     roots_file: Option<PathBuf>,
+    picasa_dirs: Vec<PathBuf>,
     library: Library,
     loading: bool,
     collapsed: [bool; 3],
@@ -135,15 +133,22 @@ pub struct MosaicApp {
     picked: Option<(Key, f32)>,
 
     selected: Vec<PhotoId>,
-    /// Where a shift-click range starts.
     range_start: Option<(Key, usize)>,
     viewer: Option<Viewer>,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
-/// Opens the window and runs until it is closed.
-pub fn run(roots: Vec<PathBuf>, roots_file: Option<PathBuf>, cache_dir: PathBuf) {
+pub struct Config {
+    pub roots: Vec<PathBuf>,
+    /// Where `roots` is saved; `None` when they came from the command line.
+    pub roots_file: Option<PathBuf>,
+    pub cache_dir: PathBuf,
+    /// Picasa's own data folders, for the current names of people.
+    pub picasa_dirs: Vec<PathBuf>,
+}
+
+pub fn run(config: Config) {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
@@ -163,7 +168,7 @@ pub fn run(roots: Vec<PathBuf>, roots_file: Option<PathBuf>, cache_dir: PathBuf)
                 ..Default::default()
             };
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| MosaicApp::new(roots, roots_file, cache_dir, window, cx))
+                cx.new(|cx| MosaicApp::new(config, window, cx))
             })
             .expect("open the window");
 
@@ -199,13 +204,7 @@ pub fn init(cx: &mut App) {
 }
 
 impl MosaicApp {
-    pub fn new(
-        roots: Vec<PathBuf>,
-        roots_file: Option<PathBuf>,
-        cache_dir: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(config: Config, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let slider = cx.new(|_| {
             SliderState::new()
@@ -232,12 +231,13 @@ impl MosaicApp {
 
         let mut view = MosaicApp {
             focus,
-            roots,
-            roots_file,
+            roots: config.roots,
+            roots_file: config.roots_file,
+            picasa_dirs: config.picasa_dirs,
             library: Library::default(),
             loading: false,
             collapsed: [false; 3],
-            thumbs: ThumbStore::new(cache_dir),
+            thumbs: ThumbStore::new(config.cache_dir),
             thumb_size: THUMB_DEFAULT,
             slider,
             search,
@@ -262,16 +262,16 @@ impl MosaicApp {
         view
     }
 
-    /// Scans the folders again, off the UI thread.
     fn reload(&mut self, cx: &mut Context<Self>) {
         let roots = self.roots.clone();
+        let picasa_dirs = self.picasa_dirs.clone();
         let filter = self.library.filter().clone();
         self.loading = true;
         cx.notify();
         cx.spawn(async move |view, cx| {
             let library = cx
                 .background_spawn(async move {
-                    let mut library = model::load(&roots);
+                    let mut library = model::load(&roots, &picasa_dirs);
                     library.set_filter(filter);
                     library
                 })
@@ -331,13 +331,10 @@ impl MosaicApp {
         .detach();
     }
 
-    // ---- layout of the thumbnail view ----
-
     fn cell(&self) -> f32 {
         self.thumb_size + CELL_MARGIN
     }
 
-    /// Rebuilds the rows if the width, thumbnail size or contents changed.
     fn ensure_layout(&mut self, width: f32) {
         let columns = (((width - 2. * LIGHTBOX_PADDING) / self.cell()).floor() as usize).max(1);
         let layout = (columns, self.thumb_size as u32, self.generation);
@@ -385,7 +382,6 @@ impl MosaicApp {
         }
     }
 
-    /// Index of the row at the top of the thumbnail view.
     fn top_row(&self) -> Option<usize> {
         if self.rows.is_empty() {
             return None;
@@ -455,8 +451,6 @@ impl MosaicApp {
         cx.notify();
     }
 
-    // ---- selection ----
-
     fn click_photo(
         &mut self,
         collection: usize,
@@ -500,7 +494,6 @@ impl MosaicApp {
         cx.notify();
     }
 
-    /// The photos the star and rotate buttons act on.
     fn targets(&self) -> Vec<PhotoId> {
         match &self.viewer {
             Some(viewer) => vec![viewer.id],
@@ -552,8 +545,6 @@ impl MosaicApp {
         self.library_changed(cx);
     }
 
-    // ---- single-photo view ----
-
     fn open_viewer(&mut self, key: Key, id: PhotoId, window: &mut Window, cx: &mut Context<Self>) {
         self.close_viewer(window, cx);
         self.viewer = Some(Viewer {
@@ -561,6 +552,7 @@ impl MosaicApp {
             id,
             image: None,
             pixels: None,
+            meta: Metadata::default(),
             failed: false,
             task: None,
         });
@@ -589,7 +581,10 @@ impl MosaicApp {
         // Replacing the task abandons a load that is still running.
         viewer.task = Some(cx.spawn_in(window, async move |view, cx| {
             let loaded = cx
-                .background_spawn(async move { images::load_full(&path, &edits) })
+                .background_spawn(async move {
+                    let meta = mosaic_library::metadata::read(&path).unwrap_or_default();
+                    (images::load_full(&path, &edits), meta)
+                })
                 .await;
             view.update_in(cx, |view, window, cx| {
                 let Some(viewer) = &mut view.viewer else {
@@ -598,6 +593,8 @@ impl MosaicApp {
                 if viewer.id != id {
                     return;
                 }
+                let (loaded, meta) = loaded;
+                viewer.meta = meta;
                 match loaded {
                     Ok((image, pixels)) => {
                         if let Some(old) = viewer.image.replace(image) {
@@ -613,7 +610,6 @@ impl MosaicApp {
         }));
     }
 
-    /// The viewer's collection and the photo's place in it, if still there.
     fn viewer_position(&self) -> Option<(usize, usize)> {
         let viewer = self.viewer.as_ref()?;
         let collection = self.library.position(&viewer.key)?;
@@ -645,6 +641,7 @@ impl MosaicApp {
         };
         viewer.id = id;
         viewer.pixels = None;
+        viewer.meta = Metadata::default();
         // Until it is decoded the thumbnail stands in, not the previous photo.
         if let Some(old) = viewer.image.take() {
             cx.drop_image(old, Some(window));

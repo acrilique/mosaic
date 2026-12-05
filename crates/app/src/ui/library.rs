@@ -1,5 +1,3 @@
-//! The top bars, the left-hand list and the thumbnail view.
-
 use std::ops::Range;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -25,7 +23,6 @@ const SIDEBAR_ROW: f32 = 24.;
 impl MosaicApp {
     pub(super) fn render_menu_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
-        // Runs a method of the view from a menu item.
         let item =
             move |label: &'static str,
                   run: fn(&mut MosaicApp, &mut Window, &mut Context<MosaicApp>)| {
@@ -378,7 +375,6 @@ impl MosaicApp {
         }
     }
 
-    /// The title, date and picture count above a collection's thumbnails.
     fn render_header(&self, collection: usize) -> AnyElement {
         let c = &self.library.collections[collection];
         let icon = match c.kind {
@@ -442,7 +438,6 @@ impl MosaicApp {
             .into_any_element()
     }
 
-    /// One row of a collection's thumbnails.
     fn render_thumbs(
         &mut self,
         index: usize,
@@ -496,8 +491,6 @@ impl MosaicApp {
             .into_any_element()
     }
 
-    /// The photo's thumbnail scaled to fit a box, or a grey stand-in of a
-    /// typical shape while it loads.
     pub(super) fn thumb_element(
         &mut self,
         id: PhotoId,
@@ -539,7 +532,6 @@ impl MosaicApp {
     }
 }
 
-/// The largest size with the shape of `width` x `height` that fits the box.
 pub(super) fn fit(width: f32, height: f32, max_width: f32, max_height: f32) -> (f32, f32) {
     let (width, height) = (width.max(1.), height.max(1.));
     let scale = (max_width / width).min(max_height / height);

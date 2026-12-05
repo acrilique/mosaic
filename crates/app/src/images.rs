@@ -1,6 +1,3 @@
-//! Decoded pictures held for drawing: the thumbnails currently in use and
-//! the loader for the full-size view.
-//!
 //! Thumbnails are decoded off the UI thread, most recently requested first so
 //! that what is on screen wins over what scrolled past, and the least recently
 //! shown ones are released once too many are in memory.
@@ -70,7 +67,6 @@ impl ThumbStore {
         self.frame += 1;
     }
 
-    /// The thumbnail as far as it is loaded; starts loading it if needed.
     pub fn get(
         &mut self,
         photo: &Photo,
@@ -147,7 +143,6 @@ impl ThumbStore {
         self.start_waiting(window, cx);
     }
 
-    /// Frees the thumbnails that have gone longest without being drawn.
     fn release_old(&mut self, window: &mut Window, cx: &mut Context<MosaicApp>) {
         let ready = self
             .slots
@@ -177,8 +172,6 @@ impl ThumbStore {
     }
 }
 
-/// Decodes a photo for the full-size view. Returns the picture, scaled down
-/// if it is very large, and the photo's real size in pixels after edits.
 pub fn load_full(path: &Path, edits: &Edits) -> ImageResult<(Arc<RenderImage>, (u32, u32))> {
     let img = render::render(path, edits)?;
     let pixels = (img.width(), img.height());

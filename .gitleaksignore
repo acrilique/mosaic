@@ -1,0 +1,2 @@
+# An album id from a Picasa ini used as a test fixture, not a credential.
+crates/picasa-format/tests/fixtures/real_test_folder.picasa.ini:generic-api-key:24
