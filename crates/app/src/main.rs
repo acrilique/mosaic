@@ -1,8 +1,11 @@
+mod i18n;
 mod images;
 mod model;
 mod ui;
 
 use std::path::PathBuf;
+
+rust_i18n::i18n!("locales", fallback = "en");
 
 fn main() {
     // Folders given on the command line are shown for this run only;
@@ -21,6 +24,7 @@ fn main() {
     } else {
         (args, None)
     };
+    i18n::init();
     ui::run(ui::Config {
         roots,
         roots_file,

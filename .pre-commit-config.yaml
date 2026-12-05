@@ -23,7 +23,8 @@ repos:
       hooks:
           - id: codespell
             args: [--ignore-words=.codespellignore]
-            exclude: ^Cargo\.lock$
+            # Only the English texts are English.
+            exclude: ^Cargo\.lock$|/locales/(?!en\.)
     - repo: https://github.com/jumanjihouse/pre-commit-hook-yamlfmt
       rev: 8d1b9cadaf854cb25bb0b0f5870e1cc66a083d6b  # frozen: 0.2.3
       hooks:

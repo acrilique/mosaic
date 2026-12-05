@@ -1,0 +1,194 @@
+---
+# English is the reference: every other file must have the same keys.
+# %{name} is replaced when the text is shown; keep it as it is.
+# Keys ending in one/other (and few/many/… where a language needs them)
+# are the plural forms of the same text.
+_version: 1
+menu:
+    file: File
+    add_folder: Add Folder to Mosaic…
+    exit: Exit
+    view: View
+    small_thumbnails: Small Thumbnails
+    normal_thumbnails: Normal Thumbnails
+    large_thumbnails: Large Thumbnails
+    library_view: Library View
+    folder: Folder
+    refresh: Refresh
+    picture: Picture
+    toggle_star: Add/Remove Star
+    rotate_cw: Rotate Clockwise
+    rotate_ccw: Rotate Counter-clockwise
+    edit: Edit
+    save: Save
+    revert: Revert
+    undo_save: Undo Save
+    copy_effects: Copy All Effects
+    paste_effects: Paste All Effects
+    batch_edit: Batch Edit
+toolbar:
+    add_folder: Add Folder…
+    filters: Filters
+    starred_only: Show starred photos only
+    faces_only: Show only photos with faces
+    search: Search
+dialog:
+    add_folder: Add Folder
+group:
+    albums: Albums
+    people: People
+    folders: Folders
+collection:
+    starred: Starred Photos
+    untitled_album: Untitled album
+library:
+    loading: Looking for photos…
+    no_folders: Add a folder of photos to get started.
+    no_match: No photos match the filters or the search.
+    empty: No photos were found in the folders you added.
+count:
+    pictures:
+        one: '%{n} picture'
+        other: '%{n} pictures'
+    folders:
+        one: '%{n} folder'
+        other: '%{n} folders'
+    selected:
+        one: '%{n} picture selected'
+        other: '%{n} pictures selected'
+    bytes:
+        one: '%{n} byte'
+        other: '%{n} bytes'
+status:
+    library: '%{pictures} in %{folders}'
+    saving: Saving…
+    unsaved: Edits not saved to the file
+tray:
+    title: Photo Tray
+    add_star: Add a star
+    remove_star: Remove star
+    rotate_cw: Rotate clockwise
+    rotate_ccw: Rotate counter-clockwise
+viewer:
+    back: Back to Library
+    failed: This picture could not be opened.
+    pixels: '%{width} × %{height} pixels'
+    taken: Taken %{date}, %{time}
+    saved_in_picasa: Edited and saved in Picasa; the original is kept.
+    edits: Edits made in Picasa
+    no_edits: None
+    not_shown: (not shown yet)
+    tags: Tags
+    people: People
+    previous: Previous picture
+    next: Next picture
+panel:
+    basic: Basic Fixes
+    tuning: Tuning
+    effects: Effects
+    info: Properties
+    undo: Undo
+    redo: Redo
+    undo_edit: Undo %{edit}
+    redo_edit: Redo %{edit}
+    apply: Apply
+    cancel: Cancel
+tuning:
+    highlights: Highlights
+    shadows: Shadows
+    temperature: Color Temperature
+    neutral: Neutral Color Picker
+    neutral_hint: Click a part of the picture that should be grey or white.
+crop:
+    hint: Drag on the picture to choose what to keep. Drag a corner to resize, or the inside to move.
+    manual: Manual
+    current: Current Ratio
+    square: 'Square: CD Cover'
+    4x6: '4 × 6: 10 × 15 cm'
+    5x7: '5 × 7: 13 × 18 cm'
+    8x10: '8 × 10: 20 × 25 cm'
+    4x3: '4:3: Standard'
+    16x10: '16:10: Widescreen'
+    16x9: '16:9: HD'
+    rotate: Rotate
+    reset: Reset
+straighten:
+    hint: Move the slider until the picture lines up with the grid.
+effect:
+    amount: Amount
+    size: Size
+    preservation: Color Preservation
+    intensity: Intensity
+    radius: Radius
+    sharpness: Sharpness
+    feather: Feather
+    shade: Shade
+    colour: Pick Color
+    point_hint: Click the picture to set the centre of the effect.
+text:
+    hint: Type the text, then drag it on the picture.
+    placeholder: Type here
+    size: Size
+    angle: Angle
+    opacity: Transparency
+    fill: Text color
+    outline: Outline color
+    clear: Clear All
+# Picasa's edits, by the name it stores them under.
+edit:
+    rotate: Rotate
+    text: Text
+    crop64: Crop
+    crop: Crop
+    tilt: Straighten
+    redeye: Red-eye removal
+    enhance: I'm Feeling Lucky
+    autolight: Auto contrast
+    autocolor: Auto colour
+    retouch: Retouch
+    finetune2: Tuning
+    finetune: Tuning
+    fill: Fill light
+    unsharp2: Sharpen
+    unsharp: Sharpen
+    sepia: Sepia
+    bw: Black and white
+    warm: Warmify
+    grain2: Film grain
+    grain: Film grain
+    Holga: Holga-ish
+    Lomo: Lomo-ish
+    Vignette: Vignette
+    IR: Infrared film
+    tint: Tint
+    sat: Saturation
+    radblur: Soft focus
+    glow2: Glow
+    ansel: Filtered black and white
+    radsat: Focal black and white
+    dir_tint: Graduated tint
+error:
+    remember_folder: 'Could not remember the folder: %{error}'
+    save_change: 'Could not save the change in %{folder}: %{error}'
+    save_photo: 'Could not save %{file}: %{error}'
+    save_unsupported: '%{file} was not saved: it has edits Mosaic cannot show yet (%{edits}), and saving would lose them.'
+date:
+    long: '%{day} %{month} %{year}'
+    month:
+        '1': January
+        '2': February
+        '3': March
+        '4': April
+        '5': May
+        '6': June
+        '7': July
+        '8': August
+        '9': September
+        '10': October
+        '11': November
+        '12': December
+size:
+    kb: '%{n} KB'
+    mb: '%{n} MB'
+number:
+    decimal: .

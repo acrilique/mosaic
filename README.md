@@ -28,6 +28,19 @@ The UI tests drive the real window headlessly. To also save pictures of it:
 
     MOSAIC_SCREENSHOTS=/some/dir cargo test -p mosaic
 
+## Translating
+
+The app follows the system's language, and shows English where it has no
+translation. To try another language on Linux:
+
+    LANGUAGE=ca cargo run --release -p mosaic
+
+The texts are in `crates/app/locales`, one file per language, named by its
+code (`ca.yml`, `pt-BR.yml`). To add a language, copy `en.yml` and translate
+the values; the tests fail if a text is missing or has lost a `%{…}`. Counted
+texts need one entry for each plural form the language has (`one`, `few`,
+`many`, `other`…).
+
 ## Trying the reader on a real library
 
     cargo run -p picasa-format --example dump -- /path/to/photos

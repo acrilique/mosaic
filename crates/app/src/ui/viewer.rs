@@ -9,7 +9,7 @@ use gpui_kit::{
 
 use super::library::fit;
 use super::*;
-use crate::model::format_size;
+use crate::model::{format_date, format_size};
 
 const STRIP_THUMB: f32 = 48.;
 const STRIP_CELL: f32 = 60.;
@@ -62,7 +62,7 @@ impl MosaicApp {
                 .items_center()
                 .gap_2()
                 .child(Icon::new(IconName::CircleX))
-                .child("This picture could not be opened.")
+                .child(tr!("viewer.failed"))
                 .into_any_element(),
             // The thumbnail, enlarged, until the real thing is decoded.
             _ => self.thumb_element(id, room_width, room_height, window, cx),
@@ -109,7 +109,7 @@ impl MosaicApp {
         let photo = self.library.photo(id);
         let info = self.library.info(id);
         let pixels = self.viewer.as_ref().and_then(|v| v.pixels);
-        let heading = |text: &'static str| {
+        let heading = |text: SharedString| {
             div()
                 .mt_3()
                 .font_weight(FontWeight::BOLD)
@@ -120,10 +120,17 @@ impl MosaicApp {
         let meta = self.viewer.as_ref().map_or_default(|v| v.meta.clone());
         let mut facts = vec![format_size(photo.size)];
         if let Some(taken) = meta.taken {
-            facts.push(format!("Taken {}", taken.format("%-d %B %Y, %H:%M")));
+            facts.push(
+                t!(
+                    "viewer.taken",
+                    date = format_date(taken.date()),
+                    time = taken.format("%H:%M")
+                )
+                .into_owned(),
+            );
         }
         if let Some((w, h)) = pixels {
-            facts.insert(0, format!("{w} × {h} pixels"));
+            facts.insert(0, t!("viewer.pixels", width = w, height = h).into_owned());
         }
         let people = info.people.clone();
         let saved = photo.original.is_some();
@@ -139,7 +146,7 @@ impl MosaicApp {
             .child(
                 Button::new("back")
                     .icon(IconName::ArrowLeft)
-                    .label("Back to Library")
+                    .label(tr!("viewer.back"))
                     .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
                         view.close_viewer(window, cx);
                     })),
@@ -160,27 +167,33 @@ impl MosaicApp {
                 this.child(
                     div()
                         .text_color(color(MUTED))
-                        .child("Edited and saved in Picasa; the original is kept."),
+                        .child(tr!("viewer.saved_in_picasa")),
                 )
             })
-            .child(heading("Edits made in Picasa"))
+            .child(heading(tr!("viewer.edits")))
             .when(info.edit_names.is_empty(), |this| {
-                this.child(div().text_color(color(MUTED)).child("None"))
+                this.child(div().text_color(color(MUTED)).child(tr!("viewer.no_edits")))
             })
             .children(info.edit_names.iter().map(|(name, shown)| {
+                // Translations can be too long for one line of the panel.
                 h_flex()
-                    .gap_1()
+                    .flex_wrap()
+                    .gap_x_1()
                     .child(SharedString::from(name.clone()))
                     .when(!shown, |this| {
-                        this.child(div().text_color(color(MUTED)).child("(not shown yet)"))
+                        this.child(
+                            div()
+                                .text_color(color(MUTED))
+                                .child(tr!("viewer.not_shown")),
+                        )
                     })
             }))
             .when(!meta.tags.is_empty(), |this| {
-                this.child(heading("Tags"))
+                this.child(heading(tr!("viewer.tags")))
                     .child(SharedString::from(meta.tags.join(", ")))
             })
             .when(!people.is_empty(), |this| {
-                this.child(heading("People")).children(
+                this.child(heading(tr!("viewer.people"))).children(
                     people
                         .into_iter()
                         .map(|name| div().child(SharedString::from(name))),
@@ -212,7 +225,7 @@ impl MosaicApp {
                 Button::new("previous")
                     .ghost()
                     .icon(IconName::ChevronLeft)
-                    .tooltip("Previous picture")
+                    .tooltip(tr!("viewer.previous"))
                     .disabled(index == 0)
                     .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
                         view.step_viewer(false, window, cx);
@@ -247,7 +260,7 @@ impl MosaicApp {
                 Button::new("next")
                     .ghost()
                     .icon(IconName::ChevronRight)
-                    .tooltip("Next picture")
+                    .tooltip(tr!("viewer.next"))
                     .disabled(index + 1 >= ids.len())
                     .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
                         view.step_viewer(true, window, cx);

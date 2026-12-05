@@ -24,7 +24,7 @@ impl MosaicApp {
     pub(super) fn render_menu_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
         let item =
-            move |label: &'static str,
+            move |label: SharedString,
                   run: fn(&mut MosaicApp, &mut Window, &mut Context<MosaicApp>)| {
                 let view = view.clone();
                 PopupMenuItem::new(label).on_click(move |_, window, cx| {
@@ -34,64 +34,64 @@ impl MosaicApp {
         let has_targets = !self.targets().is_empty();
         let in_viewer = self.viewer.is_some();
         let menu =
-            |id: &'static str, label: &'static str| Button::new(id).ghost().small().label(label);
+            |id: &'static str, label: SharedString| Button::new(id).ghost().small().label(label);
 
         h_flex()
             .h(px(MENU_HEIGHT))
             .px_1()
             .flex_shrink_0()
-            .child(menu("menu-file", "File").dropdown_menu({
+            .child(menu("menu-file", tr!("menu.file")).dropdown_menu({
                 let item = item.clone();
                 move |menu: PopupMenu, _, _| {
-                    menu.item(item("Add Folder to Mosaic…", |_, window, cx| {
+                    menu.item(item(tr!("menu.add_folder"), |_, window, cx| {
                         MosaicApp::add_folder(window, cx);
                     }))
                     .separator()
-                    .item(item("Exit", |_, _, cx| cx.quit()))
+                    .item(item(tr!("menu.exit"), |_, _, cx| cx.quit()))
                 }
             }))
-            .child(menu("menu-view", "View").dropdown_menu({
+            .child(menu("menu-view", tr!("menu.view")).dropdown_menu({
                 let item = item.clone();
                 move |menu: PopupMenu, _, _| {
-                    menu.item(item("Small Thumbnails", |view, window, cx| {
+                    menu.item(item(tr!("menu.small_thumbnails"), |view, window, cx| {
                         view.set_thumb_size(THUMB_MIN + 24., window, cx);
                     }))
-                    .item(item("Normal Thumbnails", |view, window, cx| {
+                    .item(item(tr!("menu.normal_thumbnails"), |view, window, cx| {
                         view.set_thumb_size(THUMB_DEFAULT, window, cx);
                     }))
-                    .item(item("Large Thumbnails", |view, window, cx| {
+                    .item(item(tr!("menu.large_thumbnails"), |view, window, cx| {
                         view.set_thumb_size(THUMB_MAX, window, cx);
                     }))
                     .separator()
                     .item(
-                        item("Library View", |view, window, cx| {
+                        item(tr!("menu.library_view"), |view, window, cx| {
                             view.close_viewer(window, cx);
                         })
                         .disabled(!in_viewer),
                     )
                 }
             }))
-            .child(menu("menu-folder", "Folder").dropdown_menu({
+            .child(menu("menu-folder", tr!("menu.folder")).dropdown_menu({
                 let item = item.clone();
                 move |menu: PopupMenu, _, _| {
-                    menu.item(item("Refresh", |view, _, cx| view.reload(cx)))
+                    menu.item(item(tr!("menu.refresh"), |view, _, cx| view.reload(cx)))
                 }
             }))
-            .child(menu("menu-picture", "Picture").dropdown_menu({
+            .child(menu("menu-picture", tr!("menu.picture")).dropdown_menu({
                 move |menu: PopupMenu, _, _| {
                     menu.item(
-                        item("Add/Remove Star", |view, _, cx| view.toggle_star(cx))
+                        item(tr!("menu.toggle_star"), |view, _, cx| view.toggle_star(cx))
                             .disabled(!has_targets),
                     )
                     .separator()
                     .item(
-                        item("Rotate Clockwise", |view, window, cx| {
+                        item(tr!("menu.rotate_cw"), |view, window, cx| {
                             view.rotate(1, window, cx);
                         })
                         .disabled(!has_targets),
                     )
                     .item(
-                        item("Rotate Counter-clockwise", |view, window, cx| {
+                        item(tr!("menu.rotate_ccw"), |view, window, cx| {
                             view.rotate(3, window, cx);
                         })
                         .disabled(!has_targets),
@@ -120,19 +120,19 @@ impl MosaicApp {
                 Button::new("add-folder")
                     .small()
                     .icon(IconName::FolderOpen)
-                    .label("Add Folder…")
+                    .label(tr!("toolbar.add_folder"))
                     .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
                         MosaicApp::add_folder(window, cx);
                     })),
             )
             .child(div().w(px(1.)).h(px(22.)).mx_1().bg(color(BORDER)))
-            .child(div().text_color(color(MUTED)).child("Filters"))
+            .child(div().text_color(color(MUTED)).child(tr!("toolbar.filters")))
             .child(
                 Button::new("filter-starred")
                     .small()
                     .when(filter.starred, ButtonVariants::primary)
                     .icon(Icon::new(IconName::StarFill).text_color(color(STAR)))
-                    .tooltip("Show starred photos only")
+                    .tooltip(tr!("toolbar.starred_only"))
                     .selected(filter.starred)
                     .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
                         view.change_filter(cx, |filter| filter.starred = !filter.starred);
@@ -143,7 +143,7 @@ impl MosaicApp {
                     .small()
                     .when(filter.faces, ButtonVariants::primary)
                     .icon(IconName::User)
-                    .tooltip("Show only photos with faces")
+                    .tooltip(tr!("toolbar.faces_only"))
                     .selected(filter.faces)
                     .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
                         view.change_filter(cx, |filter| filter.faces = !filter.faces);
@@ -308,13 +308,13 @@ impl MosaicApp {
         let lightbox = div().flex_1().min_w_0().relative().bg(color(LIGHTBOX));
         if self.rows.is_empty() {
             let message = if self.loading {
-                "Looking for photos…"
+                tr!("library.loading")
             } else if self.roots.is_empty() {
-                "Add a folder of photos to get started."
+                tr!("library.no_folders")
             } else if *self.library.filter() != Filter::default() {
-                "No photos match the filters or the search."
+                tr!("library.no_match")
             } else {
-                "No photos were found in the folders you added."
+                tr!("library.empty")
             };
             return lightbox
                 .child(
@@ -331,7 +331,7 @@ impl MosaicApp {
                                 Button::new("add-first-folder")
                                     .primary()
                                     .icon(IconName::FolderOpen)
-                                    .label("Add Folder…")
+                                    .label(tr!("toolbar.add_folder"))
                                     .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
                                         MosaicApp::add_folder(window, cx);
                                     })),
@@ -383,10 +383,7 @@ impl MosaicApp {
             Kind::Person => IconName::User,
             Kind::Folder => IconName::Folder,
         };
-        let count = match c.photos.len() {
-            1 => "1 picture".to_owned(),
-            n => format!("{n} pictures"),
-        };
+        let count = i18n::plural("count.pictures", c.photos.len() as u64);
         let details = match c.date {
             Some(date) => format!("{}   ·   {count}", format_date(date)),
             None => count,

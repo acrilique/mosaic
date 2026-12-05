@@ -6,6 +6,9 @@ use chrono::{DateTime, Datelike, Days, Local, NaiveDate};
 use mosaic_library::{Edits, Folder, Photo};
 use picasa_format::FolderMeta;
 use picasa_format::folder::UNKNOWN_CONTACT;
+use rust_i18n::t;
+
+use crate::i18n;
 
 /// A photo, addressed by position in [`Library::folders`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -25,12 +28,13 @@ pub enum Kind {
 impl Kind {
     pub const ALL: [Kind; 3] = [Kind::Album, Kind::Person, Kind::Folder];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Kind::Album => "Albums",
-            Kind::Person => "People",
-            Kind::Folder => "Folders",
+            Kind::Album => t!("group.albums"),
+            Kind::Person => t!("group.people"),
+            Kind::Folder => t!("group.folders"),
         }
+        .into_owned()
     }
 }
 
@@ -312,24 +316,25 @@ impl Library {
         let mut out = vec![collection(
             Key::Starred,
             Kind::Album,
-            "Starred Photos".to_owned(),
+            t!("collection.starred").into_owned(),
             None,
             starred,
         )];
 
+        let untitled = t!("collection.untitled_album");
         let mut sorted: BTreeMap<(String, &str), Vec<PhotoId>> = BTreeMap::new();
         for (token, photos) in albums {
             // An album whose definition is missing is still worth showing.
             let name = album_meta
                 .get(token)
-                .map_or("Untitled album", |(n, _)| n.as_str());
+                .map_or(&*untitled, |(n, _)| n.as_str());
             sorted.insert((name.to_lowercase(), token), photos);
         }
         for ((_, token), photos) in sorted {
             let (name, date) = album_meta
                 .get(token)
                 .cloned()
-                .unwrap_or_else(|| ("Untitled album".to_owned(), None));
+                .unwrap_or_else(|| (untitled.to_string(), None));
             let key = Key::Album(token.to_owned());
             out.push(collection(key, Kind::Album, name, date, photos));
         }
@@ -466,16 +471,16 @@ fn folder_infos(folder: &Folder, names: &HashMap<String, String>) -> Vec<PhotoIn
             let faces = image.faces();
             let mut edit_names = Vec::new();
             if image.rotation() != 0 {
-                edit_names.push(("Rotate".to_owned(), true));
+                edit_names.push((t!("edit.rotate").into_owned(), true));
             }
             for filter in image.filters() {
-                let name = filter
-                    .description()
-                    .map_or_else(|| filter.name.clone(), str::to_owned);
+                // An edit we have no name for is shown as Picasa stored it.
+                let name = i18n::lookup(&format!("edit.{}", filter.name))
+                    .unwrap_or_else(|| filter.name.clone());
                 edit_names.push((name, matches!(filter.name.as_str(), "crop64" | "crop")));
             }
             if image.has_text() {
-                edit_names.push(("Text".to_owned(), false));
+                edit_names.push((t!("edit.text").into_owned(), false));
             }
             // A face whose contact has no name anywhere is left out, like the
             // ones Picasa detected but nobody named.
@@ -541,7 +546,14 @@ fn ole_date(days: f64) -> Option<NaiveDate> {
 }
 
 pub fn format_date(date: NaiveDate) -> String {
-    date.format("%-d %B %Y").to_string()
+    let month = i18n::lookup(&format!("date.month.{}", date.month())).unwrap_or_default();
+    t!(
+        "date.long",
+        day = date.day(),
+        month = month,
+        year = date.year()
+    )
+    .into_owned()
 }
 
 #[expect(
@@ -550,9 +562,12 @@ pub fn format_date(date: NaiveDate) -> String {
 )]
 pub fn format_size(bytes: u64) -> String {
     match bytes {
-        0..1024 => format!("{bytes} bytes"),
-        1024..1_048_576 => format!("{:.0} KB", bytes as f64 / 1024.0),
-        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+        0..1024 => i18n::plural("count.bytes", bytes),
+        1024..1_048_576 => t!("size.kb", n = format!("{:.0}", bytes as f64 / 1024.0)).into_owned(),
+        _ => {
+            let n = format!("{:.1}", bytes as f64 / 1_048_576.0);
+            t!("size.mb", n = n.replace('.', &t!("number.decimal"))).into_owned()
+        }
     }
 }
 

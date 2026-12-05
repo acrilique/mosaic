@@ -29,7 +29,9 @@ use gpui_kit::{
 };
 
 use mosaic_library::Metadata;
+use rust_i18n::t;
 
+use crate::i18n::{self, tr};
 use crate::images::{self, ThumbStore};
 use crate::model::{self, Filter, Key, Library, PhotoId, Row, SidebarRow};
 
@@ -205,7 +207,7 @@ pub fn init(cx: &mut App) {
 
 impl MosaicApp {
     pub fn new(config: Config, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("toolbar.search")));
         let slider = cx.new(|_| {
             SliderState::new()
                 .min(THUMB_MIN)
@@ -307,7 +309,7 @@ impl MosaicApp {
             files: false,
             directories: true,
             multiple: true,
-            prompt: Some("Add Folder".into()),
+            prompt: Some(tr!("dialog.add_folder")),
         });
         cx.spawn_in(window, async move |view, cx| {
             let Ok(Ok(Some(paths))) = paths.await else {
@@ -322,7 +324,7 @@ impl MosaicApp {
                 if let Some(file) = &view.roots_file
                     && let Err(e) = model::save_roots(file, &view.roots)
                 {
-                    view.error = Some(format!("Could not remember the folder: {e}"));
+                    view.error = Some(t!("error.remember_folder", error = e).into_owned());
                 }
                 view.reload(cx);
             })
@@ -538,7 +540,7 @@ impl MosaicApp {
                 .update_meta(id, |meta, name| change(meta, name, rotation))
             {
                 let folder = self.library.folders[id.folder].path.display();
-                self.error = Some(format!("Could not save the change in {folder}: {e}"));
+                self.error = Some(t!("error.save_change", folder = folder, error = e).into_owned());
                 break;
             }
         }

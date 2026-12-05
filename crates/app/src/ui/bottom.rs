@@ -20,13 +20,16 @@ impl MosaicApp {
             error.clone()
         } else {
             match self.targets().as_slice() {
-                [] if self.loading => "Looking for photos…".to_owned(),
+                [] if self.loading => t!("library.loading").into_owned(),
                 [] => {
-                    let folders = self.library.folders.len();
-                    format!(
-                        "{} pictures in {folders} folders",
-                        self.library.photo_count()
+                    let pictures = self.library.photo_count() as u64;
+                    let folders = self.library.folders.len() as u64;
+                    t!(
+                        "status.library",
+                        pictures = i18n::plural("count.pictures", pictures),
+                        folders = i18n::plural("count.folders", folders)
                     )
+                    .into_owned()
                 }
                 [id] => {
                     let photo = self.library.photo(*id);
@@ -42,8 +45,8 @@ impl MosaicApp {
                 many => {
                     let bytes = many.iter().map(|&id| self.library.photo(id).size).sum();
                     format!(
-                        "{} pictures selected      {}",
-                        many.len(),
+                        "{}      {}",
+                        i18n::plural("count.selected", many.len() as u64),
                         format_size(bytes)
                     )
                 }
@@ -99,7 +102,12 @@ impl MosaicApp {
                     .border_color(color(BORDER))
                     .children(tray)
                     .when(none, |this| {
-                        this.child(div().px_1().text_color(color(MUTED)).child("Photo Tray"))
+                        this.child(
+                            div()
+                                .px_1()
+                                .text_color(color(MUTED))
+                                .child(tr!("tray.title")),
+                        )
                     })
                     .when(more > 0, |this| {
                         this.child(
@@ -122,9 +130,9 @@ impl MosaicApp {
                         .text_color(color(STAR)),
                     )
                     .tooltip(if all_starred {
-                        "Remove star"
+                        tr!("tray.remove_star")
                     } else {
-                        "Add a star"
+                        tr!("tray.add_star")
                     })
                     .disabled(none)
                     .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.toggle_star(cx))),
@@ -133,7 +141,7 @@ impl MosaicApp {
                 Button::new("rotate-ccw")
                     .large()
                     .icon(IconName::Undo)
-                    .tooltip("Rotate counter-clockwise")
+                    .tooltip(tr!("tray.rotate_ccw"))
                     .disabled(none)
                     .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
                         view.rotate(3, window, cx);
@@ -143,7 +151,7 @@ impl MosaicApp {
                 Button::new("rotate-cw")
                     .large()
                     .icon(IconName::Redo)
-                    .tooltip("Rotate clockwise")
+                    .tooltip(tr!("tray.rotate_cw"))
                     .disabled(none)
                     .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
                         view.rotate(1, window, cx);

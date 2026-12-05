@@ -1,0 +1,190 @@
+---
+_version: 1
+menu:
+    file: Fitxer
+    add_folder: Afegeix una carpeta a Mosaic…
+    exit: Surt
+    view: Visualitza
+    small_thumbnails: Miniatures petites
+    normal_thumbnails: Miniatures normals
+    large_thumbnails: Miniatures grans
+    library_view: Vista de la biblioteca
+    folder: Carpeta
+    refresh: Actualitza
+    picture: Imatge
+    toggle_star: Afegeix o treu l'estrella
+    rotate_cw: Gira en sentit horari
+    rotate_ccw: Gira en sentit antihorari
+    edit: Edita
+    save: Desa
+    revert: Reverteix
+    undo_save: Desfés el desament
+    copy_effects: Copia tots els efectes
+    paste_effects: Enganxa tots els efectes
+    batch_edit: Edició per lots
+toolbar:
+    add_folder: Afegeix una carpeta…
+    filters: Filtres
+    starred_only: Mostra només les fotos destacades
+    faces_only: Mostra només les fotos amb cares
+    search: Cerca
+dialog:
+    add_folder: Afegeix la carpeta
+group:
+    albums: Àlbums
+    people: Persones
+    folders: Carpetes
+collection:
+    starred: Fotos destacades
+    untitled_album: Àlbum sense títol
+library:
+    loading: S'estan cercant fotos…
+    no_folders: Afegiu una carpeta de fotos per començar.
+    no_match: Cap foto coincideix amb els filtres o la cerca.
+    empty: No s'ha trobat cap foto a les carpetes que heu afegit.
+count:
+    pictures:
+        one: '%{n} imatge'
+        other: '%{n} imatges'
+    folders:
+        one: '%{n} carpeta'
+        other: '%{n} carpetes'
+    selected:
+        one: '%{n} imatge seleccionada'
+        other: '%{n} imatges seleccionades'
+    bytes:
+        one: '%{n} byte'
+        other: '%{n} bytes'
+status:
+    library: '%{pictures} en %{folders}'
+    saving: S'està desant…
+    unsaved: Edicions no desades al fitxer
+tray:
+    title: Safata de fotos
+    add_star: Afegeix una estrella
+    remove_star: Treu l'estrella
+    rotate_cw: Gira en sentit horari
+    rotate_ccw: Gira en sentit antihorari
+viewer:
+    back: Torna a la biblioteca
+    failed: No s'ha pogut obrir aquesta imatge.
+    pixels: '%{width} × %{height} píxels'
+    taken: Feta el %{date}, %{time}
+    saved_in_picasa: Editada i desada amb el Picasa; se'n conserva l'original.
+    edits: Edicions fetes amb el Picasa
+    no_edits: Cap
+    not_shown: (encara no es mostra)
+    tags: Etiquetes
+    people: Persones
+    previous: Imatge anterior
+    next: Imatge següent
+panel:
+    basic: Retocs bàsics
+    tuning: Ajustaments
+    effects: Efectes
+    info: Propietats
+    undo: Desfés
+    redo: Refés
+    undo_edit: 'Desfés: %{edit}'
+    redo_edit: 'Refés: %{edit}'
+    apply: Aplica
+    cancel: Cancel·la
+tuning:
+    highlights: Llums
+    shadows: Ombres
+    temperature: Temperatura de color
+    neutral: Selector de color neutre
+    neutral_hint: Feu clic en una part de la imatge que hauria de ser grisa o blanca.
+crop:
+    hint: Arrossegueu sobre la imatge per triar què es conserva. Arrossegueu un cantó per canviar la mida, o l'interior per moure el retall.
+    manual: Manual
+    current: Proporció actual
+    square: 'Quadrat: caràtula de CD'
+    4x6: '4 × 6: 10 × 15 cm'
+    5x7: '5 × 7: 13 × 18 cm'
+    8x10: '8 × 10: 20 × 25 cm'
+    4x3: '4:3: estàndard'
+    16x10: '16:10: panoràmic'
+    16x9: '16:9: HD'
+    rotate: Gira
+    reset: Reinicia
+straighten:
+    hint: Moveu el control fins que la imatge quedi alineada amb la quadrícula.
+effect:
+    amount: Quantitat
+    size: Mida
+    preservation: Conservació del color
+    intensity: Intensitat
+    radius: Radi
+    sharpness: Nitidesa
+    feather: Difuminat
+    shade: Ombra
+    colour: Trieu un color
+    point_hint: Feu clic a la imatge per situar el centre de l'efecte.
+text:
+    hint: Escriviu el text i arrossegueu-lo sobre la imatge.
+    placeholder: Escriviu aquí
+    size: Mida
+    angle: Angle
+    opacity: Transparència
+    fill: Color del text
+    outline: Color del contorn
+    clear: Esborra-ho tot
+edit:
+    rotate: Gir
+    text: Text
+    crop64: Retall
+    crop: Retall
+    tilt: Redreçament
+    redeye: Correcció d'ulls vermells
+    enhance: Em sento afortunat
+    autolight: Contrast automàtic
+    autocolor: Color automàtic
+    retouch: Retoc
+    finetune2: Ajustaments
+    finetune: Ajustaments
+    fill: Llum de farciment
+    unsharp2: Enfocament
+    unsharp: Enfocament
+    sepia: Sèpia
+    bw: Blanc i negre
+    warm: Tons càlids
+    grain2: Gra de pel·lícula
+    grain: Gra de pel·lícula
+    Holga: Estil Holga
+    Lomo: Estil Lomo
+    Vignette: Vinyeta
+    IR: Pel·lícula infraroja
+    tint: Tint
+    sat: Saturació
+    radblur: Enfocament suau
+    glow2: Resplendor
+    ansel: Blanc i negre filtrat
+    radsat: Blanc i negre focal
+    dir_tint: Tint graduat
+error:
+    remember_folder: "No s'ha pogut recordar la carpeta: %{error}"
+    save_change: "No s'ha pogut desar el canvi a %{folder}: %{error}"
+    save_photo: "No s'ha pogut desar %{file}: %{error}"
+    save_unsupported: "%{file} no s'ha desat: té edicions que Mosaic encara no pot mostrar (%{edits}) i desar-la les perdria."
+date:
+    long: '%{day} %{month} de %{year}'
+  # With the preposition, which changes before a vowel.
+    month:
+        '1': de gener
+        '2': de febrer
+        '3': de març
+        '4': d'abril
+        '5': de maig
+        '6': de juny
+        '7': de juliol
+        '8': d'agost
+        '9': de setembre
+        '10': d'octubre
+        '11': de novembre
+        '12': de desembre
+size:
+    kb: '%{n} kB'
+    mb: '%{n} MB'
+number:
+    decimal: ','
