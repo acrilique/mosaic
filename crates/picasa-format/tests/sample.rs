@@ -19,7 +19,10 @@ fn folder_level_data() {
     assert_eq!(albums[0].token, "9c1d5a0e6b3f42d1a7c0e2f4b6d8a0c1");
 
     let contacts = meta.contacts();
-    assert_eq!(contacts.get("8e62398ebda8c1a5").map(String::as_str), Some("Maria Simó"));
+    assert_eq!(
+        contacts.get("8e62398ebda8c1a5").map(String::as_str),
+        Some("Maria Simó")
+    );
 
     let names: Vec<_> = meta.images().map(|i| i.file_name()).collect();
     assert_eq!(names, ["IMG_0001.JPG", "IMG_0002.JPG", "platja [2].jpg"]);
@@ -47,7 +50,10 @@ fn image_level_data() {
     assert_eq!(filters.len(), 4);
     assert_eq!(filters[0].crop(), second.crop());
 
-    assert_eq!(meta.image("platja [2].jpg").unwrap().caption(), Some("A la platja"));
+    assert_eq!(
+        meta.image("platja [2].jpg").unwrap().caption(),
+        Some("A la platja")
+    );
     assert!(meta.image("Picasa").is_none());
     assert!(meta.image("missing.jpg").is_none());
 }

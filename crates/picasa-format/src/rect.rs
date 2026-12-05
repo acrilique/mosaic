@@ -17,6 +17,7 @@ pub struct Rect64 {
 
 impl Rect64 {
     /// Accepts `rect64(hex)` or the bare hex digits (as used inside `crop64=`).
+    #[must_use]
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.trim();
         let hex = match s.strip_prefix("rect64(") {
@@ -27,36 +28,43 @@ impl Rect64 {
             return None;
         }
         let v = u64::from_str_radix(hex, 16).ok()?;
+        let b = v.to_be_bytes();
         Some(Rect64 {
-            left: (v >> 48) as u16,
-            top: (v >> 32) as u16,
-            right: (v >> 16) as u16,
-            bottom: v as u16,
+            left: u16::from_be_bytes([b[0], b[1]]),
+            top: u16::from_be_bytes([b[2], b[3]]),
+            right: u16::from_be_bytes([b[4], b[5]]),
+            bottom: u16::from_be_bytes([b[6], b[7]]),
         })
     }
 
     /// The bare hex form, without the `rect64(...)` wrapper.
+    #[must_use]
     pub fn to_hex(self) -> String {
-        let v = (self.left as u64) << 48
-            | (self.top as u64) << 32
-            | (self.right as u64) << 16
-            | self.bottom as u64;
+        let v = u64::from(self.left) << 48
+            | u64::from(self.top) << 32
+            | u64::from(self.right) << 16
+            | u64::from(self.bottom);
         format!("{v:x}")
     }
 
     /// Edges as fractions in `0.0..=1.0`: `(left, top, right, bottom)`.
+    #[must_use]
     pub fn to_fractions(self) -> (f32, f32, f32, f32) {
-        let f = |v: u16| v as f32 / u16::MAX as f32;
+        let f = |v: u16| f32::from(v) / f32::from(u16::MAX);
         (f(self.left), f(self.top), f(self.right), f(self.bottom))
     }
 
     /// Pixel rectangle `(x, y, width, height)` for an image of the given size.
+    #[must_use]
     pub fn to_pixels(self, width: u32, height: u32) -> (u32, u32, u32, u32) {
-        let (l, t, r, b) = self.to_fractions();
-        let x0 = (l * width as f32).round() as u32;
-        let y0 = (t * height as f32).round() as u32;
-        let x1 = (r * width as f32).round() as u32;
-        let y1 = (b * height as f32).round() as u32;
+        // Exact integer arithmetic, rounding to the nearest pixel.
+        let scale = |edge: u16, length: u32| {
+            let max = u64::from(u16::MAX);
+            let pixel = (u64::from(edge) * u64::from(length) + max / 2) / max;
+            u32::try_from(pixel).unwrap_or(length)
+        };
+        let (x0, x1) = (scale(self.left, width), scale(self.right, width));
+        let (y0, y1) = (scale(self.top, height), scale(self.bottom, height));
         (x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
     }
 }
@@ -74,14 +82,20 @@ mod tests {
     #[test]
     fn parses_and_formats() {
         let r = Rect64::parse("rect64(3f845bcb59418507)").unwrap();
-        assert_eq!((r.left, r.top, r.right, r.bottom), (0x3f84, 0x5bcb, 0x5941, 0x8507));
+        assert_eq!(
+            (r.left, r.top, r.right, r.bottom),
+            (0x3f84, 0x5bcb, 0x5941, 0x8507)
+        );
         assert_eq!(r.to_string(), "rect64(3f845bcb59418507)");
     }
 
     #[test]
     fn pads_dropped_leading_zeros() {
         let r = Rect64::parse("rect64(a3d70a3d70a3)").unwrap();
-        assert_eq!((r.left, r.top, r.right, r.bottom), (0, 0xa3d7, 0x0a3d, 0x70a3));
+        assert_eq!(
+            (r.left, r.top, r.right, r.bottom),
+            (0, 0xa3d7, 0x0a3d, 0x70a3)
+        );
         assert_eq!(r.to_hex(), "a3d70a3d70a3");
     }
 
@@ -94,7 +108,12 @@ mod tests {
 
     #[test]
     fn pixels() {
-        let full = Rect64 { left: 0, top: 0, right: u16::MAX, bottom: u16::MAX };
+        let full = Rect64 {
+            left: 0,
+            top: 0,
+            right: u16::MAX,
+            bottom: u16::MAX,
+        };
         assert_eq!(full.to_pixels(4000, 3000), (0, 0, 4000, 3000));
     }
 }

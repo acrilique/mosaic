@@ -14,21 +14,29 @@ pub struct Section {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Entry {
-    KeyValue { key: String, value: String },
+    KeyValue {
+        key: String,
+        value: String,
+    },
     /// Blank line, comment, or anything else without an `=`.
     Other(String),
 }
 
 impl Section {
     fn new(name: &str) -> Self {
-        Section { name: name.to_owned(), entries: Vec::new() }
+        Section {
+            name: name.to_owned(),
+            entries: Vec::new(),
+        }
     }
 
+    #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
     /// Value of the first entry with this key.
+    #[must_use]
     pub fn get(&self, key: &str) -> Option<&str> {
         self.entries.iter().find_map(|e| match e {
             Entry::KeyValue { key: k, value } if k == key => Some(value.as_str()),
@@ -42,17 +50,21 @@ impl Section {
             if let Entry::KeyValue { key: k, value: v } = e
                 && k == key
             {
-                *v = value.to_owned();
+                value.clone_into(v);
                 return;
             }
         }
-        self.entries.push(Entry::KeyValue { key: key.to_owned(), value: value.to_owned() });
+        self.entries.push(Entry::KeyValue {
+            key: key.to_owned(),
+            value: value.to_owned(),
+        });
     }
 
     /// Removes every entry with this key. Returns whether any existed.
     pub fn remove(&mut self, key: &str) -> bool {
         let before = self.entries.len();
-        self.entries.retain(|e| !matches!(e, Entry::KeyValue { key: k, .. } if k == key));
+        self.entries
+            .retain(|e| !matches!(e, Entry::KeyValue { key: k, .. } if k == key));
         self.entries.len() != before
     }
 
@@ -64,6 +76,7 @@ impl Section {
     }
 
     /// True if the section holds no key/value entries.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.iter().next().is_none()
     }
@@ -104,6 +117,7 @@ impl Default for IniDocument {
 }
 
 impl IniDocument {
+    #[must_use]
     pub fn parse(bytes: &[u8]) -> Self {
         let (bom, bytes) = match bytes.strip_prefix(b"\xEF\xBB\xBF") {
             Some(rest) => (true, rest),
@@ -138,15 +152,16 @@ impl IniDocument {
                 continue;
             }
             let entry = match line.split_once('=') {
-                Some((key, value)) => {
-                    Entry::KeyValue { key: key.to_owned(), value: value.to_owned() }
-                }
+                Some((key, value)) => Entry::KeyValue {
+                    key: key.to_owned(),
+                    value: value.to_owned(),
+                },
                 None => Entry::Other(line.to_owned()),
             };
             match (doc.sections.last_mut(), entry) {
                 (Some(section), entry) => section.entries.push(entry),
                 (None, Entry::KeyValue { key, value }) => {
-                    doc.preamble.push(format!("{key}={value}"))
+                    doc.preamble.push(format!("{key}={value}"));
                 }
                 (None, Entry::Other(raw)) => doc.preamble.push(raw),
             }
@@ -154,6 +169,7 @@ impl IniDocument {
         doc
     }
 
+    #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let eol = if self.crlf { "\r\n" } else { "\n" };
         let mut lines: Vec<String> = self.preamble.clone();
@@ -188,6 +204,7 @@ impl IniDocument {
         self.sections.iter()
     }
 
+    #[must_use]
     pub fn section(&self, name: &str) -> Option<&Section> {
         self.sections.iter().find(|s| s.name == name)
     }
@@ -198,12 +215,11 @@ impl IniDocument {
 
     /// Returns the section, appending an empty one if it does not exist.
     pub fn section_or_insert(&mut self, name: &str) -> &mut Section {
-        let index = match self.sections.iter().position(|s| s.name == name) {
-            Some(i) => i,
-            None => {
-                self.sections.push(Section::new(name));
-                self.sections.len() - 1
-            }
+        let index = if let Some(i) = self.sections.iter().position(|s| s.name == name) {
+            i
+        } else {
+            self.sections.push(Section::new(name));
+            self.sections.len() - 1
         };
         &mut self.sections[index]
     }

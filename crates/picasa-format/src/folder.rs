@@ -52,11 +52,19 @@ pub struct FolderMeta {
 }
 
 impl FolderMeta {
+    #[must_use]
     pub fn parse(bytes: &[u8]) -> Self {
-        FolderMeta { doc: IniDocument::parse(bytes), path: None }
+        FolderMeta {
+            doc: IniDocument::parse(bytes),
+            path: None,
+        }
     }
 
     /// Loads the folder's ini file. `Ok(None)` if the folder has none.
+    ///
+    /// # Errors
+    ///
+    /// If an ini file exists but cannot be read.
     pub fn load(dir: &Path) -> io::Result<Option<Self>> {
         for name in INI_NAMES {
             let path = dir.join(name);
@@ -67,7 +75,7 @@ impl FolderMeta {
                         path: Some(path),
                     }));
                 }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e),
             }
         }
@@ -76,6 +84,10 @@ impl FolderMeta {
 
     /// Writes to `dir`, reusing the file name it was loaded from if any.
     /// Goes through a temporary file so a crash cannot leave a half-written ini.
+    ///
+    /// # Errors
+    ///
+    /// If the file cannot be written; the existing one is then left as it was.
     pub fn save(&self, dir: &Path) -> io::Result<()> {
         let name = self
             .path
@@ -88,10 +100,12 @@ impl FolderMeta {
     }
 
     /// The folder's display name in Picasa, if it was renamed there.
+    #[must_use]
     pub fn name(&self) -> Option<&str> {
         self.doc.section("Picasa")?.get("name")
     }
 
+    #[must_use]
     pub fn description(&self) -> Option<&str> {
         self.doc.section("Picasa")?.get("description")
     }
@@ -106,6 +120,7 @@ impl FolderMeta {
 
     /// Looks a file up by name. Picasa ran on case-insensitive file systems,
     /// so a differently-cased match is accepted when there is no exact one.
+    #[must_use]
     pub fn image(&self, file_name: &str) -> Option<ImageMeta<'_>> {
         if !is_image_section(file_name) {
             return None;
@@ -120,6 +135,7 @@ impl FolderMeta {
     }
 
     /// Albums that have at least one image in this folder.
+    #[must_use]
     pub fn albums(&self) -> Vec<Album> {
         self.doc
             .sections()
@@ -135,10 +151,13 @@ impl FolderMeta {
     }
 
     /// Contact id to display name, for the people tagged in this folder.
+    #[must_use]
     pub fn contacts(&self) -> BTreeMap<String, String> {
         let mut out = BTreeMap::new();
         for section in ["Contacts", "Contacts2"] {
-            let Some(section) = self.doc.section(section) else { continue };
+            let Some(section) = self.doc.section(section) else {
+                continue;
+            };
             for (id, value) in section.iter() {
                 // Value is `Name;;` (further fields are unused in practice).
                 let name = value.split(';').next().unwrap_or("");
@@ -155,7 +174,11 @@ impl FolderMeta {
     /// Sets the rotation in clockwise quarter turns; 0 removes it.
     pub fn set_rotation(&mut self, file_name: &str, quarter_turns: u8) {
         let value = format!("rotate({})", quarter_turns % 4);
-        self.set_key(file_name, "rotate", (!quarter_turns.is_multiple_of(4)).then_some(value.as_str()));
+        self.set_key(
+            file_name,
+            "rotate",
+            (!quarter_turns.is_multiple_of(4)).then_some(value.as_str()),
+        );
     }
 
     /// Sets or (with `None`) removes one key of an image. An image left with
@@ -187,63 +210,81 @@ pub struct ImageMeta<'a> {
 }
 
 impl<'a> ImageMeta<'a> {
+    #[must_use]
     pub fn file_name(&self) -> &'a str {
         self.section.name()
     }
 
     /// Raw access, for keys without a typed accessor.
+    #[must_use]
     pub fn section(&self) -> &'a Section {
         self.section
     }
 
+    #[must_use]
     pub fn starred(&self) -> bool {
         self.section.get("star") == Some("yes")
     }
 
+    #[must_use]
     pub fn hidden(&self) -> bool {
         self.section.get("hidden") == Some("yes")
     }
 
     /// Only set for files that cannot carry an embedded caption; JPEG
     /// captions live in the file's own IPTC metadata.
+    #[must_use]
     pub fn caption(&self) -> Option<&'a str> {
         self.section.get("caption")
     }
 
     /// Clockwise quarter turns (0 to 3), from `rotate=rotate(N)`.
+    #[must_use]
     pub fn rotation(&self) -> u8 {
         self.section
             .get("rotate")
-            .and_then(|v| v.strip_prefix("rotate(")?.strip_suffix(')')?.parse::<u8>().ok())
+            .and_then(|v| {
+                v.strip_prefix("rotate(")?
+                    .strip_suffix(')')?
+                    .parse::<u8>()
+                    .ok()
+            })
             .map_or(0, |n| n % 4)
     }
 
+    #[must_use]
     pub fn crop(&self) -> Option<Rect64> {
         Rect64::parse(self.section.get("crop")?)
     }
 
     /// Edits in the order they are applied. Empty if the image is unedited.
     pub fn filters(&self) -> Vec<Filter> {
-        self.section.get("filters").map(filters::parse).unwrap_or_default()
+        self.section.get("filters").map_or_default(filters::parse)
     }
 
     /// Face regions, from `faces=rect64(..),contactid;rect64(..),contactid`.
+    #[must_use]
     pub fn faces(&self) -> Vec<Face> {
-        let Some(value) = self.section.get("faces") else { return Vec::new() };
+        let Some(value) = self.section.get("faces") else {
+            return Vec::new();
+        };
         value
             .split(';')
             .filter_map(|part| {
                 let (rect, contact_id) = part.rsplit_once(',')?;
-                Some(Face { rect: Rect64::parse(rect)?, contact_id: contact_id.to_owned() })
+                Some(Face {
+                    rect: Rect64::parse(rect)?,
+                    contact_id: contact_id.to_owned(),
+                })
             })
             .collect()
     }
 
     /// Tokens of the albums this image belongs to.
+    #[must_use]
     pub fn album_tokens(&self) -> Vec<&'a str> {
         self.section
             .get("albums")
-            .map(|v| v.split(',').filter(|t| !t.is_empty()).collect())
-            .unwrap_or_default()
+            .map_or_default(|v| v.split(',').filter(|t| !t.is_empty()).collect())
     }
 }

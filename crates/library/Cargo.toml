@@ -7,3 +7,6 @@ edition.workspace = true
 [dependencies]
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "bmp", "tiff", "webp"] }
 picasa-format = { path = "../picasa-format" }
+
+[lints]
+workspace = true

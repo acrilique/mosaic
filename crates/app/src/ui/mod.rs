@@ -4,6 +4,14 @@
 //! photo tray and thumbnail-size slider along the bottom. Double-clicking a
 //! photo swaps the middle for the single-photo view.
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "layout arithmetic on pixel sizes, which are small and never negative"
+)]
+#![expect(clippy::unreadable_literal, reason = "colours read best as RRGGBB")]
+
 mod bottom;
 mod library;
 #[cfg(test)]
@@ -29,7 +37,15 @@ use crate::model::{self, Filter, Key, Library, PhotoId, Row, SidebarRow};
 
 actions!(
     mosaic,
-    [Back, Previous, Next, OpenSelected, ToggleStar, RotateClockwise, RotateCounterClockwise]
+    [
+        Back,
+        Previous,
+        Next,
+        OpenSelected,
+        ToggleStar,
+        RotateClockwise,
+        RotateCounterClockwise
+    ]
 );
 
 // Picasa's palette, approximately: blue-grey chrome, white lists, blue selection.
@@ -73,7 +89,8 @@ struct Viewer {
     /// Real size of the photo, known once it is decoded.
     pixels: Option<(u32, u32)>,
     failed: bool,
-    _task: Option<Task<()>>,
+    /// Held so that dropping or replacing it abandons the load.
+    task: Option<Task<()>>,
 }
 
 /// Remembers what was at the top of the thumbnail view, so it can be put
@@ -127,35 +144,37 @@ pub struct MosaicApp {
 
 /// Opens the window and runs until it is closed.
 pub fn run(roots: Vec<PathBuf>, roots_file: Option<PathBuf>, cache_dir: PathBuf) {
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
-        gpui_kit::init(cx);
-        init(cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(1280.), px(800.)),
-                cx,
-            ))),
-            titlebar: Some(gpui_kit::TitlebarOptions {
-                title: Some("Mosaic".into()),
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            init(cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(1280.), px(800.)),
+                    cx,
+                ))),
+                titlebar: Some(gpui_kit::TitlebarOptions {
+                    title: Some("Mosaic".into()),
+                    ..Default::default()
+                }),
+                app_id: Some("mosaic".to_owned()),
                 ..Default::default()
-            }),
-            app_id: Some("mosaic".to_owned()),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| MosaicApp::new(roots, roots_file, cache_dir, window, cx))
-        })
-        .expect("open the window");
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| MosaicApp::new(roots, roots_file, cache_dir, window, cx))
+            })
+            .expect("open the window");
 
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        cx.activate(true);
-    });
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.activate(true);
+        });
 }
 
 /// Theme and keys, shared by the app and its tests.
@@ -189,7 +208,11 @@ impl MosaicApp {
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let slider = cx.new(|_| {
-            SliderState::new().min(THUMB_MIN).max(THUMB_MAX).step(4.).default_value(THUMB_DEFAULT)
+            SliderState::new()
+                .min(THUMB_MIN)
+                .max(THUMB_MAX)
+                .step(4.)
+                .default_value(THUMB_DEFAULT)
         });
         let subscriptions = vec![
             cx.subscribe(&search, |view, search, event: &InputEvent, cx| {
@@ -267,7 +290,11 @@ impl MosaicApp {
                     .collections
                     .iter()
                     .find(|c| c.kind == model::Kind::Folder)
-                    .map(|c| Anchor { key: c.key.clone(), photo: None, offset: 0. });
+                    .map(|c| Anchor {
+                        key: c.key.clone(),
+                        photo: None,
+                        offset: 0.,
+                    });
                 view.library_changed(cx);
             })
             .ok();
@@ -275,7 +302,7 @@ impl MosaicApp {
         .detach();
     }
 
-    fn add_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_folder(window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -283,7 +310,9 @@ impl MosaicApp {
             prompt: Some("Add Folder".into()),
         });
         cx.spawn_in(window, async move |view, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
             view.update(cx, |view, cx| {
                 for path in paths {
                     if !view.roots.contains(&path) {
@@ -339,9 +368,14 @@ impl MosaicApp {
         {
             let row = self.rows.iter().position(|row| match (*row, anchor.photo) {
                 (Row::Header(c), None) => c == collection,
-                (Row::Thumbs { collection: c, start, end }, Some(photo)) => {
-                    c == collection && (start..end).contains(&photo)
-                }
+                (
+                    Row::Thumbs {
+                        collection: c,
+                        start,
+                        end,
+                    },
+                    Some(photo),
+                ) => c == collection && (start..end).contains(&photo),
                 _ => false,
             });
             if let Some(row) = row {
@@ -357,18 +391,31 @@ impl MosaicApp {
             return None;
         }
         let y = -f32::from(self.scroll.base_handle().offset().y);
-        Some(self.row_tops.partition_point(|&top| top <= y).saturating_sub(1))
+        Some(
+            self.row_tops
+                .partition_point(|&top| top <= y)
+                .saturating_sub(1),
+        )
     }
 
     fn capture_anchor(&self) -> Option<Anchor> {
         let row = self.top_row()?;
         let y = -f32::from(self.scroll.base_handle().offset().y);
-        let key = self.library.collections.get(self.rows[row].collection())?.key.clone();
+        let key = self
+            .library
+            .collections
+            .get(self.rows[row].collection())?
+            .key
+            .clone();
         let photo = match self.rows[row] {
             Row::Header(_) => None,
             Row::Thumbs { start, .. } => Some(start),
         };
-        Some(Anchor { key, photo, offset: (y - self.row_tops[row]).max(0.) })
+        Some(Anchor {
+            key,
+            photo,
+            offset: (y - self.row_tops[row]).max(0.),
+        })
     }
 
     /// Call before changing the library, so the view can stay where it was.
@@ -394,7 +441,11 @@ impl MosaicApp {
     fn show_collection(&mut self, collection: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.close_viewer(window, cx);
         // Rows are up to date here: they were laid out when the list was drawn.
-        if let Some(row) = self.rows.iter().position(|row| *row == Row::Header(collection)) {
+        if let Some(row) = self
+            .rows
+            .iter()
+            .position(|row| *row == Row::Header(collection))
+        {
             let handle = self.scroll.base_handle();
             let y = self.row_tops[row].min(f32::from(handle.max_offset().y).max(0.));
             handle.set_offset(point(px(0.), px(-y)));
@@ -415,8 +466,12 @@ impl MosaicApp {
         cx: &mut Context<Self>,
     ) {
         self.focus.focus(window, cx);
-        let Some(c) = self.library.collections.get(collection) else { return };
-        let Some(&id) = c.photos.get(index) else { return };
+        let Some(c) = self.library.collections.get(collection) else {
+            return;
+        };
+        let Some(&id) = c.photos.get(index) else {
+            return;
+        };
         let key = c.key.clone();
 
         if event.click_count() >= 2 {
@@ -457,7 +512,9 @@ impl MosaicApp {
         let targets = self.targets();
         // As in Picasa: star everything unless everything is already starred.
         let star = !targets.iter().all(|&id| self.library.info(id).starred);
-        self.change_photos(&targets, cx, move |meta, name, _| meta.set_starred(name, star));
+        self.change_photos(&targets, cx, move |meta, name, _| {
+            meta.set_starred(name, star);
+        });
     }
 
     fn rotate(&mut self, quarter_turns: u8, window: &mut Window, cx: &mut Context<Self>) {
@@ -483,7 +540,9 @@ impl MosaicApp {
         self.error = None;
         for &id in targets {
             let rotation = self.library.info(id).edits.rotation;
-            if let Err(e) = self.library.update_meta(id, |meta, name| change(meta, name, rotation))
+            if let Err(e) = self
+                .library
+                .update_meta(id, |meta, name| change(meta, name, rotation))
             {
                 let folder = self.library.folders[id.folder].path.display();
                 self.error = Some(format!("Could not save the change in {folder}: {e}"));
@@ -497,8 +556,14 @@ impl MosaicApp {
 
     fn open_viewer(&mut self, key: Key, id: PhotoId, window: &mut Window, cx: &mut Context<Self>) {
         self.close_viewer(window, cx);
-        self.viewer =
-            Some(Viewer { key, id, image: None, pixels: None, failed: false, _task: None });
+        self.viewer = Some(Viewer {
+            key,
+            id,
+            image: None,
+            pixels: None,
+            failed: false,
+            task: None,
+        });
         self.selected = vec![id];
         self.load_viewer_image(window, cx);
         cx.notify();
@@ -514,17 +579,22 @@ impl MosaicApp {
     }
 
     fn load_viewer_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(viewer) = &mut self.viewer else { return };
+        let Some(viewer) = &mut self.viewer else {
+            return;
+        };
         let id = viewer.id;
         let path = self.library.photo(id).path.clone();
         let edits = self.library.info(id).edits.clone();
         viewer.failed = false;
         // Replacing the task abandons a load that is still running.
-        viewer._task = Some(cx.spawn_in(window, async move |view, cx| {
-            let loaded =
-                cx.background_spawn(async move { images::load_full(&path, &edits) }).await;
+        viewer.task = Some(cx.spawn_in(window, async move |view, cx| {
+            let loaded = cx
+                .background_spawn(async move { images::load_full(&path, &edits) })
+                .await;
             view.update_in(cx, |view, window, cx| {
-                let Some(viewer) = &mut view.viewer else { return };
+                let Some(viewer) = &mut view.viewer else {
+                    return;
+                };
                 if viewer.id != id {
                     return;
                 }
@@ -547,22 +617,32 @@ impl MosaicApp {
     fn viewer_position(&self) -> Option<(usize, usize)> {
         let viewer = self.viewer.as_ref()?;
         let collection = self.library.position(&viewer.key)?;
-        let index =
-            self.library.collections[collection].photos.iter().position(|&p| p == viewer.id)?;
+        let index = self.library.collections[collection]
+            .photos
+            .iter()
+            .position(|&p| p == viewer.id)?;
         Some((collection, index))
     }
 
     fn step_viewer(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((collection, index)) = self.viewer_position() else { return };
+        let Some((collection, index)) = self.viewer_position() else {
+            return;
+        };
         let photos = &self.library.collections[collection].photos;
-        let next = if forward { index + 1 } else { index.wrapping_sub(1) };
+        let next = if forward {
+            index + 1
+        } else {
+            index.wrapping_sub(1)
+        };
         if let Some(&id) = photos.get(next) {
             self.show_in_viewer(id, window, cx);
         }
     }
 
     fn show_in_viewer(&mut self, id: PhotoId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(viewer) = &mut self.viewer else { return };
+        let Some(viewer) = &mut self.viewer else {
+            return;
+        };
         viewer.id = id;
         viewer.pixels = None;
         // Until it is decoded the thumbnail stands in, not the previous photo.

@@ -11,8 +11,9 @@ use std::path::Path;
 use picasa_format::FolderMeta;
 use picasa_format::folder::{ORIGINALS_DIRS, UNKNOWN_CONTACT};
 
-const KNOWN_KEYS: [&str; 8] =
-    ["star", "hidden", "caption", "rotate", "crop", "filters", "faces", "albums"];
+const KNOWN_KEYS: [&str; 8] = [
+    "star", "hidden", "caption", "rotate", "crop", "filters", "faces", "albums",
+];
 
 #[derive(Default)]
 struct Totals {
@@ -39,9 +40,10 @@ fn main() {
     println!("starred:                  {}", totals.starred);
     println!("edited:                   {}", totals.edited);
     println!("face regions:             {}", totals.faces);
-    for (label, map) in
-        [("keys", &totals.unknown_keys), ("filters", &totals.unknown_filters)]
-    {
+    for (label, map) in [
+        ("keys", &totals.unknown_keys),
+        ("filters", &totals.unknown_filters),
+    ] {
         if !map.is_empty() {
             println!("{label} without typed support:");
             for (name, count) in map {
@@ -58,7 +60,9 @@ fn walk(dir: &Path, totals: &mut Totals) {
         Err(e) => eprintln!("{}: {e}", dir.display()),
     }
 
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut subdirs: Vec<_> = entries
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
@@ -91,7 +95,7 @@ fn print_folder(dir: &Path, meta: &FolderMeta, totals: &mut Totals) {
             notes.push("starred".to_owned());
         }
         if image.rotation() != 0 {
-            notes.push(format!("rotated {}°", image.rotation() as u32 * 90));
+            notes.push(format!("rotated {}°", u32::from(image.rotation()) * 90));
         }
         if let Some(caption) = image.caption() {
             notes.push(format!("caption {caption:?}"));
@@ -102,9 +106,10 @@ fn print_folder(dir: &Path, meta: &FolderMeta, totals: &mut Totals) {
             totals.edited += 1;
             let names: Vec<_> = filters
                 .iter()
-                .map(|f| match f.description() {
-                    Some(d) => d.to_owned(),
-                    None => {
+                .map(|f| {
+                    if let Some(d) = f.description() {
+                        d.to_owned()
+                    } else {
                         *totals.unknown_filters.entry(f.name.clone()).or_default() += 1;
                         format!("?{}", f.name)
                     }

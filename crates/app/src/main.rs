@@ -14,7 +14,10 @@ fn main() {
         .join("mosaic/thumbnails");
 
     let (roots, roots_file) = if args.is_empty() {
-        (roots_file.as_deref().map(model::load_roots).unwrap_or_default(), roots_file)
+        (
+            roots_file.as_deref().map_or_default(model::load_roots),
+            roots_file,
+        )
     } else {
         (args, None)
     };

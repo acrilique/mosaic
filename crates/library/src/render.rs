@@ -24,12 +24,16 @@ pub struct Edits {
 }
 
 impl Edits {
+    #[must_use]
     pub fn from_meta(meta: &ImageMeta) -> Self {
         let filters = meta.filters();
         Edits {
             // The filter list is what Picasa renders from; the separate
             // `crop=` key is a fallback for files that only have that.
-            crop: filters.iter().find_map(|f| f.crop()).or_else(|| meta.crop()),
+            crop: filters
+                .iter()
+                .find_map(picasa_format::Filter::crop)
+                .or_else(|| meta.crop()),
             rotation: meta.rotation(),
             unsupported: filters
                 .iter()
@@ -39,6 +43,7 @@ impl Edits {
         }
     }
 
+    #[must_use]
     pub fn is_identity(&self) -> bool {
         self.crop.is_none() && self.rotation == 0
     }
@@ -46,6 +51,7 @@ impl Edits {
     /// Crop first, then rotate: the crop rectangle is taken to be relative to
     /// the unrotated image. (Unverified against Picasa; if cropped-and-rotated
     /// photos come out wrong, this order is the first thing to check.)
+    #[must_use]
     pub fn apply(&self, mut img: DynamicImage) -> DynamicImage {
         if let Some(crop) = self.crop {
             let (x, y, w, h) = crop.to_pixels(img.width(), img.height());
@@ -64,13 +70,17 @@ impl Edits {
 
     /// Stable text form, used to key cached renderings.
     pub(crate) fn cache_key(&self) -> String {
-        let crop = self.crop.map(Rect64::to_hex).unwrap_or_default();
+        let crop = self.crop.map_or_default(Rect64::to_hex);
         format!("c{crop}r{}", self.rotation % 4)
     }
 }
 
 /// Decodes a photo and applies the orientation the camera recorded in EXIF,
 /// so portrait shots come out upright.
+///
+/// # Errors
+///
+/// If the file cannot be read or is not an image we can decode.
 pub fn load_oriented(path: &Path) -> ImageResult<DynamicImage> {
     let reader = ImageReader::new(BufReader::new(std::fs::File::open(path)?));
     // Trust the contents over the extension: mislabelled files are common.
@@ -82,6 +92,10 @@ pub fn load_oriented(path: &Path) -> ImageResult<DynamicImage> {
 }
 
 /// Decodes a photo as the user should see it.
+///
+/// # Errors
+///
+/// If the file cannot be read or is not an image we can decode.
 pub fn render(path: &Path, edits: &Edits) -> ImageResult<DynamicImage> {
     Ok(edits.apply(load_oriented(path)?))
 }

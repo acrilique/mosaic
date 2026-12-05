@@ -93,7 +93,11 @@ pub struct Library {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     Header(usize),
-    Thumbs { collection: usize, start: usize, end: usize },
+    Thumbs {
+        collection: usize,
+        start: usize,
+        end: usize,
+    },
 }
 
 impl Row {
@@ -130,8 +134,12 @@ pub fn load(roots: &[PathBuf]) -> Library {
 impl Library {
     pub fn new(folders: Vec<Folder>) -> Self {
         let infos = folders.iter().map(folder_infos).collect();
-        let mut library =
-            Library { folders, infos, filter: Filter::default(), collections: Vec::new() };
+        let mut library = Library {
+            folders,
+            infos,
+            filter: Filter::default(),
+            collections: Vec::new(),
+        };
         library.rebuild();
         library
     }
@@ -199,16 +207,33 @@ impl Library {
         query.is_empty()
             || title_matches
             || info.lower_name.contains(query)
-            || info.caption.as_ref().is_some_and(|c| c.to_lowercase().contains(query))
+            || info
+                .caption
+                .as_ref()
+                .is_some_and(|c| c.to_lowercase().contains(query))
     }
 
     fn rebuild(&mut self) {
         let query = self.filter.query.trim().to_lowercase();
+        let mut candidates = self.albums_and_people();
+        candidates.extend(self.folder_collections());
+        self.collections = candidates
+            .into_iter()
+            .filter_map(|mut c| {
+                let title_matches = !query.is_empty() && c.title.to_lowercase().contains(&query);
+                c.photos
+                    .retain(|&id| self.passes(id, title_matches, &query));
+                (!c.photos.is_empty()).then_some(c)
+            })
+            .collect();
+    }
+
+    /// Starred Photos, the albums and the people, each gathered across every
+    /// folder and sorted by name. Not filtered yet.
+    fn albums_and_people(&self) -> Vec<Collection> {
         let all = self.folders.iter().enumerate().flat_map(|(folder, f)| {
             (0..f.photos.len()).map(move |photo| PhotoId { folder, photo })
         });
-
-        // Albums and people are gathered across every folder.
         let mut starred = Vec::new();
         let mut albums: HashMap<&str, Vec<PhotoId>> = HashMap::new();
         let mut people: HashMap<&str, Vec<PhotoId>> = HashMap::new();
@@ -243,21 +268,28 @@ impl Library {
             names.extend(meta.contacts());
         }
 
-        let mut out: Vec<Collection> = Vec::new();
-        let mut add = |key, kind, title: String, date, description: String, photos: Vec<PhotoId>| {
-            let title_matches = !query.is_empty() && title.to_lowercase().contains(&query);
-            let photos: Vec<_> =
-                photos.into_iter().filter(|&id| self.passes(id, title_matches, &query)).collect();
-            if !photos.is_empty() {
-                out.push(Collection { key, kind, title, date, description, photos });
-            }
+        let collection = |key, kind, title, date, photos| Collection {
+            key,
+            kind,
+            title,
+            date,
+            description: String::new(),
+            photos,
         };
+        let mut out = vec![collection(
+            Key::Starred,
+            Kind::Album,
+            "Starred Photos".to_owned(),
+            None,
+            starred,
+        )];
 
-        add(Key::Starred, Kind::Album, "Starred Photos".to_owned(), None, String::new(), starred);
         let mut sorted: BTreeMap<(String, &str), Vec<PhotoId>> = BTreeMap::new();
         for (token, photos) in albums {
             // An album whose definition is missing is still worth showing.
-            let name = album_meta.get(token).map_or("Untitled album", |(n, _)| n.as_str());
+            let name = album_meta
+                .get(token)
+                .map_or("Untitled album", |(n, _)| n.as_str());
             sorted.insert((name.to_lowercase(), token), photos);
         }
         for ((_, token), photos) in sorted {
@@ -265,7 +297,8 @@ impl Library {
                 .get(token)
                 .cloned()
                 .unwrap_or_else(|| ("Untitled album".to_owned(), None));
-            add(Key::Album(token.to_owned()), Kind::Album, name, date, String::new(), photos);
+            let key = Key::Album(token.to_owned());
+            out.push(collection(key, Kind::Album, name, date, photos));
         }
 
         let mut sorted: BTreeMap<(String, &str), Vec<PhotoId>> = BTreeMap::new();
@@ -275,44 +308,59 @@ impl Library {
             }
         }
         for ((_, contact), photos) in sorted {
+            let key = Key::Person(contact.to_owned());
             let name = names[contact].clone();
-            add(Key::Person(contact.to_owned()), Kind::Person, name, None, String::new(), photos);
+            out.push(collection(key, Kind::Person, name, None, photos));
         }
+        out
+    }
 
-        // Folders: newest first, as Picasa lists them.
-        let mut order: Vec<(usize, Option<NaiveDate>)> =
-            self.folders.iter().enumerate().map(|(i, f)| (i, folder_date(f))).collect();
+    /// One collection per folder, newest first, as Picasa lists them. Not
+    /// filtered yet.
+    fn folder_collections(&self) -> Vec<Collection> {
+        let mut order: Vec<(usize, Option<NaiveDate>)> = self
+            .folders
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (i, folder_date(f)))
+            .collect();
         order.sort_by(|a, b| {
-            b.1.cmp(&a.1).then_with(|| self.folders[a.0].path.cmp(&self.folders[b.0].path))
+            b.1.cmp(&a.1)
+                .then_with(|| self.folders[a.0].path.cmp(&self.folders[b.0].path))
         });
-        for (index, date) in order {
-            let folder = &self.folders[index];
-            let description = folder
-                .meta
-                .as_ref()
-                .and_then(|m| m.description())
-                .unwrap_or_default()
-                .to_owned();
-            let photos = (0..folder.photos.len()).map(|photo| PhotoId { folder: index, photo });
-            add(
-                Key::Folder(index),
-                Kind::Folder,
-                folder.display_name(),
-                date,
-                description,
-                photos.collect(),
-            );
-        }
-        drop(add);
-        self.collections = out;
+        order
+            .into_iter()
+            .map(|(index, date)| {
+                let folder = &self.folders[index];
+                Collection {
+                    key: Key::Folder(index),
+                    kind: Kind::Folder,
+                    title: folder.display_name(),
+                    date,
+                    description: folder
+                        .meta
+                        .as_ref()
+                        .and_then(|m| m.description())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    photos: (0..folder.photos.len())
+                        .map(|photo| PhotoId {
+                            folder: index,
+                            photo,
+                        })
+                        .collect(),
+                }
+            })
+            .collect()
     }
 
     /// Rows of the left-hand list. `collapsed` is indexed like [`Kind::ALL`].
     pub fn sidebar_rows(&self, collapsed: [bool; 3]) -> Vec<SidebarRow> {
         let mut rows = Vec::new();
         for (group, kind) in Kind::ALL.into_iter().enumerate() {
-            let members: Vec<usize> =
-                (0..self.collections.len()).filter(|&i| self.collections[i].kind == kind).collect();
+            let members: Vec<usize> = (0..self.collections.len())
+                .filter(|&i| self.collections[i].kind == kind)
+                .collect();
             if members.is_empty() {
                 continue;
             }
@@ -344,7 +392,11 @@ impl Library {
             let mut start = 0;
             while start < c.photos.len() {
                 let end = (start + columns).min(c.photos.len());
-                rows.push(Row::Thumbs { collection, start, end });
+                rows.push(Row::Thumbs {
+                    collection,
+                    start,
+                    end,
+                });
                 start = end;
             }
         }
@@ -357,19 +409,27 @@ fn folder_infos(folder: &Folder) -> Vec<PhotoInfo> {
         return folder
             .photos
             .iter()
-            .map(|p| PhotoInfo { lower_name: p.file_name.to_lowercase(), ..PhotoInfo::default() })
+            .map(|p| PhotoInfo {
+                lower_name: p.file_name.to_lowercase(),
+                ..PhotoInfo::default()
+            })
             .collect();
     };
     // Picasa ran on case-insensitive file systems: match names that way.
-    let by_name: HashMap<String, _> =
-        meta.images().map(|image| (image.file_name().to_lowercase(), image)).collect();
+    let by_name: HashMap<String, _> = meta
+        .images()
+        .map(|image| (image.file_name().to_lowercase(), image))
+        .collect();
     folder
         .photos
         .iter()
         .map(|photo| {
             let lower_name = photo.file_name.to_lowercase();
             let Some(image) = by_name.get(&lower_name) else {
-                return PhotoInfo { lower_name, ..PhotoInfo::default() };
+                return PhotoInfo {
+                    lower_name,
+                    ..PhotoInfo::default()
+                };
             };
             let faces = image.faces();
             let mut edit_names = Vec::new();
@@ -377,7 +437,9 @@ fn folder_infos(folder: &Folder) -> Vec<PhotoInfo> {
                 edit_names.push(("Rotate".to_owned(), true));
             }
             for filter in image.filters() {
-                let name = filter.description().map_or_else(|| filter.name.clone(), str::to_owned);
+                let name = filter
+                    .description()
+                    .map_or_else(|| filter.name.clone(), str::to_owned);
                 edit_names.push((name, filter.name == "crop64"));
             }
             PhotoInfo {
@@ -388,7 +450,11 @@ fn folder_infos(folder: &Folder) -> Vec<PhotoInfo> {
                     .map(|f| f.contact_id)
                     .filter(|id| id != UNKNOWN_CONTACT)
                     .collect(),
-                albums: image.album_tokens().into_iter().map(str::to_owned).collect(),
+                albums: image
+                    .album_tokens()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
                 caption: image.caption().filter(|c| !c.is_empty()).map(str::to_owned),
                 edits: Edits::from_meta(image),
                 edit_names,
@@ -414,6 +480,11 @@ fn folder_date(folder: &Folder) -> Option<NaiveDate> {
 }
 
 /// Picasa stores dates as days since 30 December 1899 (the OLE convention).
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the range is checked first, and the time of day is meant to be dropped"
+)]
 fn ole_date(days: f64) -> Option<NaiveDate> {
     if !(1.0..200_000.0).contains(&days) {
         return None;
@@ -425,6 +496,10 @@ pub fn format_date(date: NaiveDate) -> String {
     date.format("%-d %B %Y").to_string()
 }
 
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "the result is rounded for display"
+)]
 pub fn format_size(bytes: u64) -> String {
     match bytes {
         0..1024 => format!("{bytes} bytes"),
@@ -435,16 +510,22 @@ pub fn format_size(bytes: u64) -> String {
 
 /// Where the app remembers which folders it shows, one path per line.
 pub fn load_roots(file: &Path) -> Vec<PathBuf> {
-    std::fs::read_to_string(file)
-        .map(|text| text.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect())
-        .unwrap_or_default()
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    text.lines()
+        .filter(|l| !l.is_empty())
+        .map(PathBuf::from)
+        .collect()
 }
 
 pub fn save_roots(file: &Path, roots: &[PathBuf]) -> io::Result<()> {
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let text: String = roots.iter().map(|r| format!("{}\n", r.display())).collect();
+    let mut text = String::new();
+    for root in roots {
+        text.push_str(&root.to_string_lossy());
+        text.push('\n');
+    }
     std::fs::write(file, text)
 }
 
@@ -489,7 +570,11 @@ pub(crate) mod tests {
     }
 
     fn titles(library: &Library) -> Vec<(&str, usize)> {
-        library.collections.iter().map(|c| (c.title.as_str(), c.photos.len())).collect()
+        library
+            .collections
+            .iter()
+            .map(|c| (c.title.as_str(), c.photos.len()))
+            .collect()
     }
 
     #[test]
@@ -515,8 +600,16 @@ pub(crate) mod tests {
             library.lightbox_rows(2)[8..],
             [
                 Row::Header(4),
-                Row::Thumbs { collection: 4, start: 0, end: 2 },
-                Row::Thumbs { collection: 4, start: 2, end: 3 }
+                Row::Thumbs {
+                    collection: 4,
+                    start: 0,
+                    end: 2
+                },
+                Row::Thumbs {
+                    collection: 4,
+                    start: 2,
+                    end: 3
+                }
             ]
         );
         let sidebar = library.sidebar_rows([false, true, false]);
@@ -526,17 +619,28 @@ pub(crate) mod tests {
         assert!(matches!(sidebar[5], SidebarRow::Year(_)));
 
         // Search matches captions and file names; a matching title keeps the lot.
-        library.set_filter(Filter { query: "PLATJA".into(), ..Filter::default() });
+        library.set_filter(Filter {
+            query: "PLATJA".into(),
+            ..Filter::default()
+        });
         assert_eq!(titles(&library), [("Estiu 2011", 1)]);
-        library.set_filter(Filter { query: "estiu".into(), ..Filter::default() });
+        library.set_filter(Filter {
+            query: "estiu".into(),
+            ..Filter::default()
+        });
         assert_eq!(titles(&library), [("Estiu 2011", 3)]);
-        library.set_filter(Filter { starred: true, ..Filter::default() });
+        library.set_filter(Filter {
+            starred: true,
+            ..Filter::default()
+        });
         assert_eq!(library.collections.last().unwrap().photos.len(), 1);
         library.set_filter(Filter::default());
 
         // Starring writes the ini and shows up everywhere at once.
         let gat = library.collections[3].photos[0];
-        library.update_meta(gat, |meta, name| meta.set_starred(name, true)).unwrap();
+        library
+            .update_meta(gat, |meta, name| meta.set_starred(name, true))
+            .unwrap();
         assert!(library.info(gat).starred);
         assert_eq!(titles(&library)[0], ("Starred Photos", 2));
         let ini = std::fs::read_to_string(dir.join("altres/.picasa.ini")).unwrap();
@@ -544,7 +648,9 @@ pub(crate) mod tests {
 
         // Rotating a photo Picasa knows under another case updates that entry.
         let first = library.collections.last().unwrap().photos[0];
-        library.update_meta(first, |meta, name| meta.set_rotation(name, 1)).unwrap();
+        library
+            .update_meta(first, |meta, name| meta.set_rotation(name, 1))
+            .unwrap();
         assert_eq!(library.info(first).edits.rotation, 1);
         let ini = std::fs::read_to_string(dir.join("estiu/.picasa.ini")).unwrap();
         assert!(ini.contains("[img_0001.jpg]\r\nstar=yes\r\nalbums=abc\r\n"));
@@ -557,7 +663,7 @@ pub(crate) mod tests {
     fn roots_file_round_trips() {
         let dir = temp_dir("roots");
         let file = dir.join("nested/folders.txt");
-        assert!(load_roots(&file).is_empty());
+        assert_eq!(load_roots(&file), Vec::<PathBuf>::new());
         let roots = vec![PathBuf::from("/photos/a b"), PathBuf::from("/more")];
         save_roots(&file, &roots).unwrap();
         assert_eq!(load_roots(&file), roots);
@@ -568,7 +674,10 @@ pub(crate) mod tests {
     fn dates_and_sizes() {
         assert_eq!(ole_date(40725.0), NaiveDate::from_ymd_opt(2011, 7, 1));
         assert_eq!(ole_date(-3.0), None);
-        assert_eq!(format_date(NaiveDate::from_ymd_opt(2011, 7, 1).unwrap()), "1 July 2011");
+        assert_eq!(
+            format_date(NaiveDate::from_ymd_opt(2011, 7, 1).unwrap()),
+            "1 July 2011"
+        );
         assert_eq!(format_size(900), "900 bytes");
         assert_eq!(format_size(2_621_440), "2.5 MB");
     }

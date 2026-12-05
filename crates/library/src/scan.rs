@@ -6,8 +6,9 @@ use std::time::SystemTime;
 use picasa_format::FolderMeta;
 
 /// Extensions (lowercase) of the formats we can decode.
-pub const PHOTO_EXTENSIONS: [&str; 9] =
-    ["jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "jpe"];
+pub const PHOTO_EXTENSIONS: [&str; 9] = [
+    "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "jpe",
+];
 
 #[derive(Debug, Clone)]
 pub struct Photo {
@@ -45,6 +46,7 @@ impl Folder {
 /// `.picasaoriginals` backups) and symlinked directories are not followed.
 /// Unreadable directories are skipped silently: a partial library is more
 /// useful than none.
+#[must_use]
 pub fn scan(root: &Path) -> Vec<Folder> {
     let mut folders = Vec::new();
     walk(root, &mut folders);
@@ -53,12 +55,16 @@ pub fn scan(root: &Path) -> Vec<Folder> {
 }
 
 fn walk(dir: &Path, out: &mut Vec<Folder>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut photos = Vec::new();
 
     for entry in entries.flatten() {
         let file_name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(file_type) = entry.file_type() else { continue };
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
         if file_type.is_dir() {
             if !file_name.starts_with('.') {
                 walk(&entry.path(), out);
@@ -70,7 +76,9 @@ fn walk(dir: &Path, out: &mut Vec<Folder>) {
             continue;
         }
         // Follows symlinks, so a linked photo counts; a broken link does not.
-        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
         if !meta.is_file() {
             continue;
         }

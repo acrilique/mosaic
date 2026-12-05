@@ -26,7 +26,10 @@ impl MosaicApp {
                 [] if self.loading => "Looking for photos…".to_owned(),
                 [] => {
                     let folders = self.library.folders.len();
-                    format!("{} pictures in {folders} folders", self.library.photo_count())
+                    format!(
+                        "{} pictures in {folders} folders",
+                        self.library.photo_count()
+                    )
                 }
                 [id] => {
                     let photo = self.library.photo(*id);
@@ -41,7 +44,11 @@ impl MosaicApp {
                 }
                 many => {
                     let bytes = many.iter().map(|&id| self.library.photo(id).size).sum();
-                    format!("{} pictures selected      {}", many.len(), format_size(bytes))
+                    format!(
+                        "{} pictures selected      {}",
+                        many.len(),
+                        format_size(bytes)
+                    )
                 }
             }
         };
@@ -98,17 +105,30 @@ impl MosaicApp {
                         this.child(div().px_1().text_color(color(MUTED)).child("Photo Tray"))
                     })
                     .when(more > 0, |this| {
-                        this.child(div().px_1().text_color(color(MUTED)).child(format!("+{more}")))
+                        this.child(
+                            div()
+                                .px_1()
+                                .text_color(color(MUTED))
+                                .child(format!("+{more}")),
+                        )
                     }),
             )
             .child(
                 Button::new("star")
                     .large()
                     .icon(
-                        Icon::new(if all_starred { IconName::StarOff } else { IconName::StarFill })
-                            .text_color(color(STAR)),
+                        Icon::new(if all_starred {
+                            IconName::StarOff
+                        } else {
+                            IconName::StarFill
+                        })
+                        .text_color(color(STAR)),
                     )
-                    .tooltip(if all_starred { "Remove star" } else { "Add a star" })
+                    .tooltip(if all_starred {
+                        "Remove star"
+                    } else {
+                        "Add a star"
+                    })
                     .disabled(none)
                     .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.toggle_star(cx))),
             )
@@ -134,10 +154,14 @@ impl MosaicApp {
             )
             .child(div().flex_1())
             .when(self.viewer.is_none(), |this| {
-                this.child(Icon::new(IconName::GalleryVerticalEnd).xsmall().text_color(color(MUTED)))
-                    .child(div().w(px(150.)).child(Slider::new(&self.slider)))
-                    .child(Icon::new(IconName::GalleryVerticalEnd).text_color(color(MUTED)))
-                    .child(div().w_2())
+                this.child(
+                    Icon::new(IconName::GalleryVerticalEnd)
+                        .xsmall()
+                        .text_color(color(MUTED)),
+                )
+                .child(div().w(px(150.)).child(Slider::new(&self.slider)))
+                .child(Icon::new(IconName::GalleryVerticalEnd).text_color(color(MUTED)))
+                .child(div().w_2())
             })
     }
 }

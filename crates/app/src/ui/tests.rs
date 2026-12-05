@@ -30,9 +30,17 @@ fn picture(width: u32, height: u32, seed: u32) -> RgbImage {
         if sun {
             Rgb([250, 230, 150])
         } else if fy > 0.62 {
-            Rgb([(hue(0) * 0.4) as u8, (hue(60) * (1.3 - fy)) as u8, (hue(120) * 0.5) as u8])
+            Rgb([
+                (hue(0) * 0.4) as u8,
+                (hue(60) * (1.3 - fy)) as u8,
+                (hue(120) * 0.5) as u8,
+            ])
         } else {
-            Rgb([(hue(0) * fy) as u8, (hue(60) * (0.5 + fy / 2.)) as u8, (hue(120) + 15.) as u8])
+            Rgb([
+                (hue(0) * fy) as u8,
+                (hue(60) * (0.5 + fy / 2.)) as u8,
+                (hue(120) + 15.) as u8,
+            ])
         }
     })
 }
@@ -53,15 +61,25 @@ fn build_library(root: &Path) {
              [foto_02.jpg]\r\ncaption=A la platja\r\nfilters=crop64=1,20002000e000e000;enhance=1;\r\n\
              [foto_04.jpg]\r\nalbums=abc\r\nrotate=rotate(1)\r\n",
         ),
-        ("2014 Nadal", 14, "[Picasa]\r\nname=Nadal 2014\r\ndate=42000.000000\r\n"),
+        (
+            "2014 Nadal",
+            14,
+            "[Picasa]\r\nname=Nadal 2014\r\ndate=42000.000000\r\n",
+        ),
         ("Varis", 5, ""),
     ] {
         let dir = root.join(folder);
         std::fs::create_dir_all(&dir).unwrap();
         for n in 1..=count {
             seed += 1;
-            let (w, h) = if seed % 4 == 0 { (150, 200) } else { (200, 150) };
-            picture(w, h, seed).save(dir.join(format!("foto_{n:02}.jpg"))).unwrap();
+            let (w, h) = if seed % 4 == 0 {
+                (150, 200)
+            } else {
+                (200, 150)
+            };
+            picture(w, h, seed)
+                .save(dir.join(format!("foto_{n:02}.jpg")))
+                .unwrap();
         }
         if !ini.is_empty() {
             std::fs::write(dir.join(".picasa.ini"), ini).unwrap();
@@ -90,7 +108,7 @@ impl Fixture {
                 gpui_kit::open_window(
                     gpui_kit::WindowOptions {
                         window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds {
-                            origin: Default::default(),
+                            origin: gpui_kit::Point::default(),
                             size: size(px(1100.), px(700.)),
                         })),
                         focus: false,
@@ -103,7 +121,13 @@ impl Fixture {
             })
             .unwrap();
         let shots = std::env::var_os("MOSAIC_SCREENSHOTS").map(PathBuf::from);
-        let mut fixture = Fixture { dir, cx, window, view, shots };
+        let mut fixture = Fixture {
+            dir,
+            cx,
+            window,
+            view,
+            shots,
+        };
         fixture.settle();
         fixture
     }
@@ -112,12 +136,16 @@ impl Fixture {
     fn settle(&mut self) {
         for _ in 0..6 {
             self.cx.run_until_parked();
-            self.cx.update_window(self.window, |_, window, cx| window.render_frame(cx)).unwrap();
+            self.cx
+                .update_window(self.window, |_, window, cx| window.render_frame(cx))
+                .unwrap();
         }
     }
 
     fn act(&mut self, action: impl FnOnce(&mut Window, &mut App)) {
-        self.cx.update_window(self.window, |_, window, cx| action(window, cx)).unwrap();
+        self.cx
+            .update_window(self.window, |_, window, cx| action(window, cx))
+            .unwrap();
         self.settle();
     }
 
@@ -127,7 +155,9 @@ impl Fixture {
     }
 
     fn shot(&mut self, name: &str) {
-        let Some(dir) = self.shots.clone() else { return };
+        let Some(dir) = self.shots.clone() else {
+            return;
+        };
         match self.cx.capture_screenshot(self.window) {
             Ok(image) => {
                 std::fs::create_dir_all(&dir).unwrap();
@@ -153,19 +183,33 @@ impl Drop for Fixture {
 /// and returns the row of the thumbnail view holding its first photos.
 fn show(fx: &mut Fixture, title: &str) -> usize {
     let sidebar_row = fx.read(|view| {
-        let collection = view.library.collections.iter().position(|c| c.title == title).unwrap();
-        view.sidebar_rows.iter().position(|row| *row == SidebarRow::Item(collection)).unwrap()
+        let collection = view
+            .library
+            .collections
+            .iter()
+            .position(|c| c.title == title)
+            .unwrap();
+        view.sidebar_rows
+            .iter()
+            .position(|row| *row == SidebarRow::Item(collection))
+            .unwrap()
     });
     fx.act(|window, cx| window.click(("sidebar-row", sidebar_row), cx));
     fx.read(|view| first_thumb_row(view, title))
 }
 
 fn first_thumb_row(view: &MosaicApp, title: &str) -> usize {
-    let collection =
-        view.library.collections.iter().position(|c| c.title == title).expect("collection");
+    let collection = view
+        .library
+        .collections
+        .iter()
+        .position(|c| c.title == title)
+        .expect("collection");
     view.rows
         .iter()
-        .position(|row| matches!(row, Row::Thumbs { collection: c, start: 0, .. } if *c == collection))
+        .position(
+            |row| matches!(row, Row::Thumbs { collection: c, start: 0, .. } if *c == collection),
+        )
         .expect("row")
 }
 
@@ -173,11 +217,22 @@ fn first_thumb_row(view: &MosaicApp, title: &str) -> usize {
 fn library_view_selects_stars_and_rotates() {
     let mut fx = Fixture::new("ui-library");
     let titles = fx.read(|view| {
-        view.library.collections.iter().map(|c| c.title.clone()).collect::<Vec<_>>()
+        view.library
+            .collections
+            .iter()
+            .map(|c| c.title.clone())
+            .collect::<Vec<_>>()
     });
     assert_eq!(
         titles,
-        ["Starred Photos", "Millors fotos", "Maria", "Varis", "Nadal 2014", "Estiu a la Costa Brava"]
+        [
+            "Starred Photos",
+            "Millors fotos",
+            "Maria",
+            "Varis",
+            "Nadal 2014",
+            "Estiu a la Costa Brava"
+        ]
     );
     // It opens on the folders, with the list on the left following along.
     assert_eq!(fx.read(|view| view.current.clone()), Some(Key::Folder(2)));
@@ -188,14 +243,21 @@ fn library_view_selects_stars_and_rotates() {
     fx.act(|window, cx| window.click(("thumb", row * 1000), cx));
     assert_eq!(fx.read(|view| view.selected.len()), 1);
     fx.act(|window, cx| {
-        window.click_with_modifiers(("thumb", row * 1000 + 2), gpui_kit::Modifiers::control(), cx);
+        window.click_with_modifiers(
+            ("thumb", row * 1000 + 2),
+            gpui_kit::Modifiers::control(),
+            cx,
+        );
     });
     assert_eq!(fx.read(|view| view.selected.len()), 2);
 
     // The star button stars both, on disk, and they join Starred Photos.
     assert_eq!(fx.ini("Varis"), "");
     fx.act(|window, cx| window.click("star", cx));
-    assert_eq!(fx.ini("Varis"), "[foto_01.jpg]\r\nstar=yes\r\n[foto_03.jpg]\r\nstar=yes\r\n");
+    assert_eq!(
+        fx.ini("Varis"),
+        "[foto_01.jpg]\r\nstar=yes\r\n[foto_03.jpg]\r\nstar=yes\r\n"
+    );
     assert_eq!(fx.read(|view| view.library.collections[0].photos.len()), 3);
     assert_eq!(fx.read(|view| view.error.clone()), None);
     fx.shot("2-selected-and-starred");
@@ -209,7 +271,10 @@ fn library_view_selects_stars_and_rotates() {
     assert_eq!(fx.read(|view| view.current.clone()), Some(Key::Folder(0)));
     fx.act(|window, cx| window.click(("thumb", row * 1000 + 3), cx));
     fx.act(|window, cx| window.click("rotate-cw", cx));
-    assert!(fx.ini("2011 Estiu").contains("[foto_04.jpg]\r\nalbums=abc\r\nrotate=rotate(2)\r\n"));
+    assert!(
+        fx.ini("2011 Estiu")
+            .contains("[foto_04.jpg]\r\nalbums=abc\r\nrotate=rotate(2)\r\n")
+    );
     fx.act(|window, cx| window.click("rotate-ccw", cx));
     assert!(fx.ini("2011 Estiu").contains("rotate=rotate(1)"));
 
@@ -217,7 +282,12 @@ fn library_view_selects_stars_and_rotates() {
     fx.act(|window, cx| window.click("filter-starred", cx));
     assert_eq!(fx.read(|view| view.library.photo_count()), 28);
     let shown: usize = fx.read(|view| {
-        view.library.collections.iter().filter(|c| c.kind == model::Kind::Folder).map(|c| c.photos.len()).sum()
+        view.library
+            .collections
+            .iter()
+            .filter(|c| c.kind == model::Kind::Folder)
+            .map(|c| c.photos.len())
+            .sum()
     });
     assert_eq!(shown, 1);
     fx.shot("3-starred-filter");
@@ -231,11 +301,18 @@ fn viewer_opens_steps_and_closes() {
     let shown = |fx: &mut Fixture| {
         fx.read(|view| {
             let viewer = view.viewer.as_ref().expect("viewer open");
-            (view.library.photo(viewer.id).file_name.clone(), viewer.pixels, viewer.failed)
+            (
+                view.library.photo(viewer.id).file_name.clone(),
+                viewer.pixels,
+                viewer.failed,
+            )
         })
     };
     // foto_02 is 200x150 with a crop of the middle three quarters.
-    assert_eq!(shown(&mut fx), ("foto_02.jpg".to_owned(), Some((150, 112)), false));
+    assert_eq!(
+        shown(&mut fx),
+        ("foto_02.jpg".to_owned(), Some((150, 112)), false)
+    );
     fx.shot("4-viewer");
 
     fx.act(|window, cx| window.press("right", cx));

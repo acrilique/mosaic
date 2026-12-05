@@ -16,11 +16,13 @@ pub struct Filter {
 }
 
 impl Filter {
+    #[must_use]
     pub fn arg_f32(&self, index: usize) -> Option<f32> {
         self.args.get(index)?.parse().ok()
     }
 
     /// The crop rectangle, if this is a `crop64` filter.
+    #[must_use]
     pub fn crop(&self) -> Option<Rect64> {
         if self.name != "crop64" {
             return None;
@@ -30,6 +32,7 @@ impl Filter {
 
     /// Human-readable name of the edit, for the filters the community has
     /// identified. `None` means we don't know what it does yet.
+    #[must_use]
     pub fn description(&self) -> Option<&'static str> {
         Some(match self.name.as_str() {
             "crop64" => "Crop",
@@ -58,6 +61,7 @@ impl Filter {
     }
 }
 
+#[must_use]
 pub fn parse(value: &str) -> Vec<Filter> {
     value
         .split(';')
@@ -67,11 +71,15 @@ pub fn parse(value: &str) -> Vec<Filter> {
                 name: name.to_owned(),
                 args: args.split(',').map(str::to_owned).collect(),
             },
-            None => Filter { name: part.to_owned(), args: Vec::new() },
+            None => Filter {
+                name: part.to_owned(),
+                args: Vec::new(),
+            },
         })
         .collect()
 }
 
+#[must_use]
 pub fn format(filters: &[Filter]) -> String {
     let mut out = String::new();
     for f in filters {
@@ -89,8 +97,7 @@ pub fn format(filters: &[Filter]) -> String {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str =
-        "crop64=1,199a2666e665d999;enhance=1;finetune2=1,0.000000,0.000000,0.190000,00000000,0.000000;mystery=1,abc;";
+    const SAMPLE: &str = "crop64=1,199a2666e665d999;enhance=1;finetune2=1,0.000000,0.000000,0.190000,00000000,0.000000;mystery=1,abc;";
 
     #[test]
     fn round_trips() {

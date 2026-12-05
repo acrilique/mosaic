@@ -8,8 +8,8 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir()
-            .join(format!("mosaic-library-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("mosaic-library-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         TempDir(dir)
@@ -27,7 +27,9 @@ const BLUE: Rgb<u8> = Rgb([0, 0, 255]);
 
 /// 40x20, left half red and right half blue. PNG, so colours are exact.
 fn write_test_image(path: &Path) {
-    RgbImage::from_fn(40, 20, |x, _| if x < 20 { RED } else { BLUE }).save(path).unwrap();
+    RgbImage::from_fn(40, 20, |x, _| if x < 20 { RED } else { BLUE })
+        .save(path)
+        .unwrap();
 }
 
 /// Builds: root/summer/{a.png, B.PNG, notes.txt, .picasa.ini},
@@ -77,7 +79,11 @@ fn edits_are_read_and_applied() {
     assert!(edits.crop.is_some());
     assert_eq!(edits.unsupported, ["enhance"]);
 
-    let photo = folder.photos.iter().find(|p| p.file_name == "a.png").unwrap();
+    let photo = folder
+        .photos
+        .iter()
+        .find(|p| p.file_name == "a.png")
+        .unwrap();
     let img = render::render(&photo.path, &edits).unwrap();
     // Right half is 20x20 and all blue; rotating keeps both.
     assert_eq!(img.dimensions(), (20, 20));
@@ -85,7 +91,11 @@ fn edits_are_read_and_applied() {
 
     // A photo with no ini entry renders untouched.
     assert!(meta.image("B.PNG").is_none());
-    let plain = folder.photos.iter().find(|p| p.file_name == "B.PNG").unwrap();
+    let plain = folder
+        .photos
+        .iter()
+        .find(|p| p.file_name == "B.PNG")
+        .unwrap();
     let img = render::render(&plain.path, &Edits::default()).unwrap();
     assert_eq!(img.dimensions(), (40, 20));
 }
@@ -95,7 +105,10 @@ fn rotation_direction_is_clockwise() {
     let tmp = TempDir::new("rotate");
     let path = tmp.0.join("p.png");
     write_test_image(&path);
-    let edits = Edits { rotation: 1, ..Edits::default() };
+    let edits = Edits {
+        rotation: 1,
+        ..Edits::default()
+    };
     let img = render::render(&path, &edits).unwrap().to_rgb8();
     // The left (red) half ends up on top.
     assert_eq!(img.dimensions(), (20, 40));
@@ -118,10 +131,16 @@ fn thumbnails_are_cached_and_keyed_by_edits() {
     // Second request is served from disk: same path, file not rewritten.
     let written = std::fs::metadata(&first).unwrap().modified().unwrap();
     assert_eq!(cache.get(photo, &plain).unwrap(), first);
-    assert_eq!(std::fs::metadata(&first).unwrap().modified().unwrap(), written);
+    assert_eq!(
+        std::fs::metadata(&first).unwrap().modified().unwrap(),
+        written
+    );
 
     // Different edits give a different thumbnail.
-    let rotated = Edits { rotation: 1, ..Edits::default() };
+    let rotated = Edits {
+        rotation: 1,
+        ..Edits::default()
+    };
     let second = cache.get(photo, &rotated).unwrap();
     assert_ne!(second, first);
     assert_eq!(image::open(&second).unwrap().dimensions(), (5, 10));
@@ -129,6 +148,9 @@ fn thumbnails_are_cached_and_keyed_by_edits() {
     // A file that is not an image is an error, and leaves nothing behind.
     let bogus = tmp.0.join("bogus.jpg");
     std::fs::write(&bogus, "nope").unwrap();
-    let fake = mosaic_library::Photo { path: bogus, ..photo.clone() };
+    let fake = mosaic_library::Photo {
+        path: bogus,
+        ..photo.clone()
+    };
     assert!(cache.get(&fake, &plain).is_err());
 }

@@ -27,10 +27,14 @@ pub struct ThumbCache {
 
 impl ThumbCache {
     pub fn new(dir: impl Into<PathBuf>, size: u32) -> Self {
-        ThumbCache { dir: dir.into(), size }
+        ThumbCache {
+            dir: dir.into(),
+            size,
+        }
     }
 
     /// Where the thumbnail for this photo lives, whether or not it exists yet.
+    #[must_use]
     pub fn path_for(&self, photo: &Photo, edits: &Edits) -> PathBuf {
         let mtime = photo
             .modified
@@ -45,11 +49,17 @@ impl ThumbCache {
         );
         let hash = fnv1a(key.as_bytes());
         // Two-level layout keeps directories small in a large library.
-        self.dir.join(format!("{:02x}", hash >> 56)).join(format!("{hash:016x}.jpg"))
+        self.dir
+            .join(format!("{:02x}", hash >> 56))
+            .join(format!("{hash:016x}.jpg"))
     }
 
     /// Returns the thumbnail's path, creating the file first if needed.
     /// Safe to call from several threads at once, including for the same photo.
+    ///
+    /// # Errors
+    ///
+    /// If the photo cannot be decoded or the thumbnail cannot be written.
     pub fn get(&self, photo: &Photo, edits: &Edits) -> ImageResult<PathBuf> {
         let path = self.path_for(photo, edits);
         if path.exists() {
@@ -58,13 +68,16 @@ impl ThumbCache {
         let img = render::render(&photo.path, edits)?;
         let thumb = img.thumbnail(self.size, self.size).into_rgb8();
 
-        let parent = path.parent().expect("thumbnail path has a parent");
+        let parent = path.parent().unwrap_or(&self.dir);
         std::fs::create_dir_all(parent).map_err(ImageError::IoError)?;
         // Write under a unique name and rename, so readers never see a partial file.
-        let tmp = path.with_extension(format!("{}.{:?}.tmp", std::process::id(), std::thread::current().id()));
-        let result = write_jpeg(&tmp, &thumb).and_then(|()| {
-            std::fs::rename(&tmp, &path).map_err(ImageError::IoError)
-        });
+        let tmp = path.with_extension(format!(
+            "{}.{:?}.tmp",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let result = write_jpeg(&tmp, &thumb)
+            .and_then(|()| std::fs::rename(&tmp, &path).map_err(ImageError::IoError));
         if result.is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
@@ -82,7 +95,7 @@ fn write_jpeg(path: &Path, img: &image::RgbImage) -> ImageResult<()> {
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for &b in bytes {
-        hash ^= b as u64;
+        hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     hash

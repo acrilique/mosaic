@@ -26,7 +26,9 @@ impl MosaicApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let Some(viewer) = &self.viewer else { return div().into_any_element() };
+        let Some(viewer) = &self.viewer else {
+            return div().into_any_element();
+        };
         let id = viewer.id;
         let image = viewer.image.clone();
         let failed = viewer.failed;
@@ -35,9 +37,12 @@ impl MosaicApp {
 
         // The room left for the picture once every bar has taken its share.
         let viewport = window.viewport_size();
-        let room_width =
-            (f32::from(viewport.width) - SIDEBAR_WIDTH - 2. * PICTURE_MARGIN).max(50.);
-        let bars = MENU_HEIGHT + TOOLBAR_HEIGHT + STRIP_HEIGHT + CAPTION_HEIGHT + STATUS_HEIGHT
+        let room_width = (f32::from(viewport.width) - SIDEBAR_WIDTH - 2. * PICTURE_MARGIN).max(50.);
+        let bars = MENU_HEIGHT
+            + TOOLBAR_HEIGHT
+            + STRIP_HEIGHT
+            + CAPTION_HEIGHT
+            + STATUS_HEIGHT
             + TRAY_HEIGHT;
         let room_height = (f32::from(viewport.height) - bars - 2. * PICTURE_MARGIN).max(50.);
 
@@ -104,15 +109,22 @@ impl MosaicApp {
         let info = self.library.info(id);
         let pixels = self.viewer.as_ref().and_then(|v| v.pixels);
         let heading = |text: &'static str| {
-            div().mt_3().font_weight(FontWeight::BOLD).text_color(color(MUTED)).child(text)
+            div()
+                .mt_3()
+                .font_weight(FontWeight::BOLD)
+                .text_color(color(MUTED))
+                .child(text)
         };
 
         let mut facts = vec![format_size(photo.size)];
         if let Some((w, h)) = pixels {
             facts.insert(0, format!("{w} × {h} pixels"));
         }
-        let people: Vec<String> =
-            info.people.iter().filter_map(|id| self.library.person_name(id)).collect();
+        let people: Vec<String> = info
+            .people
+            .iter()
+            .filter_map(|id| self.library.person_name(id))
+            .collect();
 
         v_flex()
             .w(px(SIDEBAR_WIDTH))
@@ -137,7 +149,11 @@ impl MosaicApp {
                     .truncate()
                     .child(SharedString::from(photo.file_name.clone())),
             )
-            .children(facts.into_iter().map(|fact| div().text_color(color(MUTED)).child(fact)))
+            .children(
+                facts
+                    .into_iter()
+                    .map(|fact| div().text_color(color(MUTED)).child(fact)),
+            )
             .child(heading("Edits made in Picasa"))
             .when(info.edit_names.is_empty(), |this| {
                 this.child(div().text_color(color(MUTED)).child("None"))
@@ -151,8 +167,11 @@ impl MosaicApp {
                     })
             }))
             .when(!people.is_empty(), |this| {
-                this.child(heading("People"))
-                    .children(people.into_iter().map(|name| div().child(SharedString::from(name))))
+                this.child(heading("People")).children(
+                    people
+                        .into_iter()
+                        .map(|name| div().child(SharedString::from(name))),
+                )
             })
     }
 
@@ -187,28 +206,31 @@ impl MosaicApp {
                         view.step_viewer(false, window, cx);
                     })),
             )
-            .child(h_flex().flex_1().justify_center().children(
-                (first..first + shown).map(|at| {
-                    let id = ids[at];
-                    let picture = self.thumb_element(id, STRIP_THUMB, STRIP_THUMB, window, cx);
-                    div()
-                        .id(("strip", at))
-                        .size(px(STRIP_CELL))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
-                            view.show_in_viewer(id, window, cx);
-                        }))
-                        .child(
-                            div()
-                                .p(px(2.))
-                                .rounded(px(2.))
-                                .when(at == index, |frame| frame.bg(color(ACCENT)))
-                                .child(picture),
-                        )
-                }),
-            ))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .justify_center()
+                    .children((first..first + shown).map(|at| {
+                        let id = ids[at];
+                        let picture = self.thumb_element(id, STRIP_THUMB, STRIP_THUMB, window, cx);
+                        div()
+                            .id(("strip", at))
+                            .size(px(STRIP_CELL))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
+                                view.show_in_viewer(id, window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .p(px(2.))
+                                    .rounded(px(2.))
+                                    .when(at == index, |frame| frame.bg(color(ACCENT)))
+                                    .child(picture),
+                            )
+                    })),
+            )
             .child(
                 Button::new("next")
                     .ghost()

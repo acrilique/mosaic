@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::Scrollbar;
@@ -26,15 +26,18 @@ impl MosaicApp {
     pub(super) fn render_menu_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
         // Runs a method of the view from a menu item.
-        let item = move |label: &'static str,
-                         run: fn(&mut MosaicApp, &mut Window, &mut Context<MosaicApp>)| {
-            let view = view.clone();
-            PopupMenuItem::new(label)
-                .on_click(move |_, window, cx| view.update(cx, |view, cx| run(view, window, cx)))
-        };
+        let item =
+            move |label: &'static str,
+                  run: fn(&mut MosaicApp, &mut Window, &mut Context<MosaicApp>)| {
+                let view = view.clone();
+                PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    view.update(cx, |view, cx| run(view, window, cx));
+                })
+            };
         let has_targets = !self.targets().is_empty();
         let in_viewer = self.viewer.is_some();
-        let menu = |id: &'static str, label: &'static str| Button::new(id).ghost().small().label(label);
+        let menu =
+            |id: &'static str, label: &'static str| Button::new(id).ghost().small().label(label);
 
         h_flex()
             .h(px(MENU_HEIGHT))
@@ -43,8 +46,8 @@ impl MosaicApp {
             .child(menu("menu-file", "File").dropdown_menu({
                 let item = item.clone();
                 move |menu: PopupMenu, _, _| {
-                    menu.item(item("Add Folder to Mosaic…", |view, window, cx| {
-                        view.add_folder(window, cx);
+                    menu.item(item("Add Folder to Mosaic…", |_, window, cx| {
+                        MosaicApp::add_folder(window, cx);
                     }))
                     .separator()
                     .item(item("Exit", |_, _, cx| cx.quit()))
@@ -63,7 +66,12 @@ impl MosaicApp {
                         view.set_thumb_size(THUMB_MAX, window, cx);
                     }))
                     .separator()
-                    .item(item("Library View", |view, window, cx| view.close_viewer(window, cx)).disabled(!in_viewer))
+                    .item(
+                        item("Library View", |view, window, cx| {
+                            view.close_viewer(window, cx);
+                        })
+                        .disabled(!in_viewer),
+                    )
                 }
             }))
             .child(menu("menu-folder", "Folder").dropdown_menu({
@@ -80,8 +88,10 @@ impl MosaicApp {
                     )
                     .separator()
                     .item(
-                        item("Rotate Clockwise", |view, window, cx| view.rotate(1, window, cx))
-                            .disabled(!has_targets),
+                        item("Rotate Clockwise", |view, window, cx| {
+                            view.rotate(1, window, cx);
+                        })
+                        .disabled(!has_targets),
                     )
                     .item(
                         item("Rotate Counter-clockwise", |view, window, cx| {
@@ -95,7 +105,8 @@ impl MosaicApp {
 
     fn set_thumb_size(&mut self, size: f32, window: &mut Window, cx: &mut Context<Self>) {
         self.thumb_size = size;
-        self.slider.update(cx, |slider, cx| slider.set_value(size, window, cx));
+        self.slider
+            .update(cx, |slider, cx| slider.set_value(size, window, cx));
         cx.notify();
     }
 
@@ -113,8 +124,8 @@ impl MosaicApp {
                     .small()
                     .icon(IconName::FolderOpen)
                     .label("Add Folder…")
-                    .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
-                        view.add_folder(window, cx);
+                    .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
+                        MosaicApp::add_folder(window, cx);
                     })),
             )
             .child(div().w(px(1.)).h(px(22.)).mx_1().bg(color(BORDER)))
@@ -122,7 +133,7 @@ impl MosaicApp {
             .child(
                 Button::new("filter-starred")
                     .small()
-                    .when(filter.starred, |button| button.primary())
+                    .when(filter.starred, ButtonVariants::primary)
                     .icon(Icon::new(IconName::StarFill).text_color(color(STAR)))
                     .tooltip("Show starred photos only")
                     .selected(filter.starred)
@@ -133,7 +144,7 @@ impl MosaicApp {
             .child(
                 Button::new("filter-faces")
                     .small()
-                    .when(filter.faces, |button| button.primary())
+                    .when(filter.faces, ButtonVariants::primary)
                     .icon(IconName::User)
                     .tooltip("Show only photos with faces")
                     .selected(filter.faces)
@@ -178,11 +189,17 @@ impl MosaicApp {
         self.sidebar_rows = self.library.sidebar_rows(self.collapsed);
         if current != self.current {
             self.current = current;
-            let position = self.current.as_ref().and_then(|key| self.library.position(key));
-            if let Some(row) =
-                self.sidebar_rows.iter().position(|row| Some(*row) == position.map(SidebarRow::Item))
+            let position = self
+                .current
+                .as_ref()
+                .and_then(|key| self.library.position(key));
+            if let Some(row) = self
+                .sidebar_rows
+                .iter()
+                .position(|row| Some(*row) == position.map(SidebarRow::Item))
             {
-                self.sidebar_scroll.scroll_to_item(row, ScrollStrategy::Center);
+                self.sidebar_scroll
+                    .scroll_to_item(row, ScrollStrategy::Center);
             }
         }
 
@@ -213,7 +230,12 @@ impl MosaicApp {
     }
 
     fn render_sidebar_row(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let row = div().id(("sidebar-row", index)).h(px(SIDEBAR_ROW)).w_full().flex().items_center();
+        let row = div()
+            .id(("sidebar-row", index))
+            .h(px(SIDEBAR_ROW))
+            .w_full()
+            .flex()
+            .items_center();
         match self.sidebar_rows[index] {
             SidebarRow::Group(kind, count) => {
                 let group = Kind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
@@ -258,10 +280,18 @@ impl MosaicApp {
                     .pr_2()
                     .gap_1p5()
                     .cursor_pointer()
-                    .when(selected, |row| row.bg(color(ACCENT)).text_color(color(PANEL)))
+                    .when(selected, |row| {
+                        row.bg(color(ACCENT)).text_color(color(PANEL))
+                    })
                     .when(!selected, |row| row.hover(|row| row.bg(color(LIGHTBOX))))
                     .child(Icon::new(icon).small().text_color(color(muted)))
-                    .child(div().flex_1().min_w_0().truncate().child(SharedString::from(c.title.clone())))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(SharedString::from(c.title.clone())),
+                    )
                     .child(
                         div()
                             .text_size(px(11.))
@@ -305,8 +335,8 @@ impl MosaicApp {
                                     .primary()
                                     .icon(IconName::FolderOpen)
                                     .label("Add Folder…")
-                                    .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
-                                        view.add_folder(window, cx);
+                                    .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
+                                        MosaicApp::add_folder(window, cx);
                                     })),
                             )
                         }),
@@ -321,7 +351,9 @@ impl MosaicApp {
                     "lightbox",
                     self.row_sizes.clone(),
                     |view, range: Range<usize>, window, cx| {
-                        range.map(|row| view.render_row(row, window, cx)).collect::<Vec<_>>()
+                        range
+                            .map(|row| view.render_row(row, window, cx))
+                            .collect::<Vec<_>>()
                     },
                 )
                 .track_scroll(&self.scroll),
@@ -330,117 +362,138 @@ impl MosaicApp {
             .into_any_element()
     }
 
-    fn render_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match self.rows[index] {
-            Row::Header(collection) => {
-                let c = &self.library.collections[collection];
-                let icon = match c.kind {
-                    Kind::Album if c.key == Key::Starred => IconName::StarFill,
-                    Kind::Album => IconName::GalleryVerticalEnd,
-                    Kind::Person => IconName::User,
-                    Kind::Folder => IconName::Folder,
-                };
-                let count = match c.photos.len() {
-                    1 => "1 picture".to_owned(),
-                    n => format!("{n} pictures"),
-                };
-                let details = match c.date {
-                    Some(date) => format!("{}   ·   {count}", format_date(date)),
-                    None => count,
-                };
-                h_flex()
-                    .h(px(HEADER_HEIGHT))
-                    .w_full()
-                    .px(px(LIGHTBOX_PADDING))
-                    .pt_3()
-                    .gap_3()
-                    .child(
-                        div()
-                            .size(px(40.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(4.))
-                            .bg(color(CHROME))
-                            .border_1()
-                            .border_color(color(BORDER))
-                            .child(Icon::new(icon).text_color(color(ACCENT))),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .truncate()
-                                    .child(SharedString::from(c.title.clone())),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_3()
-                                    .text_size(px(12.))
-                                    .text_color(color(MUTED))
-                                    .child(details)
-                                    .when(!c.description.is_empty(), |this| {
-                                        this.child(
-                                            div()
-                                                .truncate()
-                                                .child(SharedString::from(c.description.clone())),
-                                        )
-                                    }),
-                            ),
-                    )
-                    .into_any_element()
-            }
-            Row::Thumbs { collection, start, end } => {
-                let cell = self.cell();
-                let ids: Vec<PhotoId> =
-                    self.library.collections[collection].photos[start..end].to_vec();
-                h_flex()
-                    .h(px(cell))
-                    .w_full()
-                    .px(px(LIGHTBOX_PADDING))
-                    .children(ids.into_iter().enumerate().map(|(column, id)| {
-                        let selected = self.selected.contains(&id);
-                        let starred = self.library.info(id).starred;
-                        let picture =
-                            self.thumb_element(id, self.thumb_size, self.thumb_size, window, cx);
-                        let photo = start + column;
-                        div()
-                            .id(("thumb", index * 1000 + column))
-                            .size(px(cell))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
-                                view.click_photo(collection, photo, event, window, cx);
-                            }))
-                            .test_support()
-                            .child(
-                                // The frame hugs the picture, so the selection
-                                // outline follows its shape.
-                                div()
-                                    .relative()
-                                    .p(px(3.))
-                                    .rounded(px(3.))
-                                    .when(selected, |frame| frame.bg(color(ACCENT)))
-                                    .child(picture)
-                                    .when(starred, |frame| {
-                                        frame.child(
-                                            div().absolute().bottom(px(5.)).right(px(5.)).child(
-                                                Icon::new(IconName::StarFill)
-                                                    .small()
-                                                    .text_color(color(STAR)),
-                                            ),
-                                        )
-                                    }),
-                            )
-                    }))
-                    .into_any_element()
-            }
+            Row::Header(collection) => self.render_header(collection),
+            Row::Thumbs {
+                collection,
+                start,
+                end,
+            } => self.render_thumbs(index, collection, start..end, window, cx),
         }
+    }
+
+    /// The title, date and picture count above a collection's thumbnails.
+    fn render_header(&self, collection: usize) -> AnyElement {
+        let c = &self.library.collections[collection];
+        let icon = match c.kind {
+            Kind::Album if c.key == Key::Starred => IconName::StarFill,
+            Kind::Album => IconName::GalleryVerticalEnd,
+            Kind::Person => IconName::User,
+            Kind::Folder => IconName::Folder,
+        };
+        let count = match c.photos.len() {
+            1 => "1 picture".to_owned(),
+            n => format!("{n} pictures"),
+        };
+        let details = match c.date {
+            Some(date) => format!("{}   ·   {count}", format_date(date)),
+            None => count,
+        };
+        h_flex()
+            .h(px(HEADER_HEIGHT))
+            .w_full()
+            .px(px(LIGHTBOX_PADDING))
+            .pt_3()
+            .gap_3()
+            .child(
+                div()
+                    .size(px(40.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .bg(color(CHROME))
+                    .border_1()
+                    .border_color(color(BORDER))
+                    .child(Icon::new(icon).text_color(color(ACCENT))),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::BOLD)
+                            .truncate()
+                            .child(SharedString::from(c.title.clone())),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .text_size(px(12.))
+                            .text_color(color(MUTED))
+                            .child(details)
+                            .when(!c.description.is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .truncate()
+                                        .child(SharedString::from(c.description.clone())),
+                                )
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// One row of a collection's thumbnails.
+    fn render_thumbs(
+        &mut self,
+        index: usize,
+        collection: usize,
+        photos: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let start = photos.start;
+        let cell = self.cell();
+        let ids: Vec<PhotoId> = self.library.collections[collection].photos[photos].to_vec();
+        h_flex()
+            .h(px(cell))
+            .w_full()
+            .px(px(LIGHTBOX_PADDING))
+            .children(ids.into_iter().enumerate().map(|(column, id)| {
+                let selected = self.selected.contains(&id);
+                let starred = self.library.info(id).starred;
+                let picture = self.thumb_element(id, self.thumb_size, self.thumb_size, window, cx);
+                let photo = start + column;
+                div()
+                    .id(("thumb", index * 1000 + column))
+                    .size(px(cell))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                        view.click_photo(collection, photo, event, window, cx);
+                    }))
+                    .test_support()
+                    .child(
+                        // The frame hugs the picture, so the selection
+                        // outline follows its shape.
+                        div()
+                            .relative()
+                            .p(px(3.))
+                            .rounded(px(3.))
+                            .when(selected, |frame| frame.bg(color(ACCENT)))
+                            .child(picture)
+                            .when(starred, |frame| {
+                                frame.child(
+                                    div().absolute().bottom(px(5.)).right(px(5.)).child(
+                                        Icon::new(IconName::StarFill)
+                                            .small()
+                                            .text_color(color(STAR)),
+                                    ),
+                                )
+                            }),
+                    )
+            }))
+            .into_any_element()
     }
 
     /// The photo's thumbnail scaled to fit a box, or a grey stand-in of a
@@ -462,8 +515,12 @@ impl MosaicApp {
         match self.thumbs.get(&photo, &edits, window, cx) {
             Thumb::Ready(image) => {
                 let pixels = image.size(0);
-                let (w, h) =
-                    fit(pixels.width.0 as f32, pixels.height.0 as f32, max_width, max_height);
+                let (w, h) = fit(
+                    pixels.width.0 as f32,
+                    pixels.height.0 as f32,
+                    max_width,
+                    max_height,
+                );
                 img(ImageSource::Render(image))
                     .w(px(w))
                     .h(px(h))
@@ -486,5 +543,8 @@ impl MosaicApp {
 pub(super) fn fit(width: f32, height: f32, max_width: f32, max_height: f32) -> (f32, f32) {
     let (width, height) = (width.max(1.), height.max(1.));
     let scale = (max_width / width).min(max_height / height);
-    ((width * scale).round().max(1.), (height * scale).round().max(1.))
+    (
+        (width * scale).round().max(1.),
+        (height * scale).round().max(1.),
+    )
 }

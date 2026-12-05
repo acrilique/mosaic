@@ -83,8 +83,18 @@ impl ThumbStore {
             slot.last_used = self.frame;
             return slot.thumb.clone();
         }
-        self.slots.insert(key.clone(), Slot { thumb: Thumb::Loading, last_used: self.frame });
-        self.queue.push(Request { key, photo: photo.clone(), edits: edits.clone() });
+        self.slots.insert(
+            key.clone(),
+            Slot {
+                thumb: Thumb::Loading,
+                last_used: self.frame,
+            },
+        );
+        self.queue.push(Request {
+            key,
+            photo: photo.clone(),
+            edits: edits.clone(),
+        });
         if self.queue.len() > MAX_QUEUED {
             let forgotten = self.queue.remove(0);
             self.slots.remove(&forgotten.key);
@@ -95,7 +105,9 @@ impl ThumbStore {
 
     fn start_waiting(&mut self, window: &mut Window, cx: &mut Context<MosaicApp>) {
         while self.running < self.workers {
-            let Some(request) = self.queue.pop() else { return };
+            let Some(request) = self.queue.pop() else {
+                return;
+            };
             self.running += 1;
             let cache = self.cache.clone();
             cx.spawn_in(window, async move |view, cx| {
@@ -107,7 +119,7 @@ impl ThumbStore {
                     })
                     .await;
                 view.update_in(cx, |view, window, cx| {
-                    view.thumbs.finish(key, loaded.ok(), window, cx);
+                    view.thumbs.finish(&key, loaded.ok(), window, cx);
                     cx.notify();
                 })
                 .ok();
@@ -118,14 +130,14 @@ impl ThumbStore {
 
     fn finish(
         &mut self,
-        key: PathBuf,
+        key: &Path,
         image: Option<Arc<RenderImage>>,
         window: &mut Window,
         cx: &mut Context<MosaicApp>,
     ) {
         self.running -= 1;
         // The request may have been forgotten while it was being decoded.
-        match (self.slots.get_mut(&key), image) {
+        match (self.slots.get_mut(key), image) {
             (Some(slot), Some(image)) => slot.thumb = Thumb::Ready(image),
             (Some(slot), None) => slot.thumb = Thumb::Failed,
             (None, Some(image)) => cx.drop_image(image, Some(window)),
@@ -137,7 +149,11 @@ impl ThumbStore {
 
     /// Frees the thumbnails that have gone longest without being drawn.
     fn release_old(&mut self, window: &mut Window, cx: &mut Context<MosaicApp>) {
-        let ready = self.slots.values().filter(|s| matches!(s.thumb, Thumb::Ready(_))).count();
+        let ready = self
+            .slots
+            .values()
+            .filter(|s| matches!(s.thumb, Thumb::Ready(_)))
+            .count();
         if ready <= MAX_READY {
             return;
         }
@@ -150,7 +166,11 @@ impl ThumbStore {
             .collect();
         idle.sort();
         for (_, key) in idle.into_iter().take(ready - MAX_READY * 4 / 5) {
-            if let Some(Slot { thumb: Thumb::Ready(image), .. }) = self.slots.remove(&key) {
+            if let Some(Slot {
+                thumb: Thumb::Ready(image),
+                ..
+            }) = self.slots.remove(&key)
+            {
                 cx.drop_image(image, Some(window));
             }
         }
