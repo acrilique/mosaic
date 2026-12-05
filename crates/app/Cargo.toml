@@ -1,0 +1,17 @@
+[package]
+name = "mosaic"
+description = "A photo organiser that keeps working with a Picasa library"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mosaic-library = { path = "../library" }
+picasa-format = { path = "../picasa-format" }
+gpui-kit = "0.12.0"
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+dirs = "7"
+
+[dev-dependencies]
+gpui-kit = { version = "0.12.0", features = ["test-support"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }

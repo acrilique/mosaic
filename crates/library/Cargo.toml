@@ -1,0 +1,9 @@
+[package]
+name = "mosaic-library"
+description = "Photo library: folder scanning, edit rendering and the thumbnail cache"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "bmp", "tiff", "webp"] }
+picasa-format = { path = "../picasa-format" }
