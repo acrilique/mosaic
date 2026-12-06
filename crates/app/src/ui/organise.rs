@@ -77,7 +77,7 @@ struct Outcome {
     moved: Vec<(PathBuf, PathBuf)>,
 }
 
-fn file_error(path: &Path, error: &std::io::Error) -> String {
+pub(super) fn file_error(path: &Path, error: &std::io::Error) -> String {
     let file = path.file_name().unwrap_or_default().to_string_lossy();
     t!("error.file", file = file, error = error).into_owned()
 }
@@ -99,7 +99,7 @@ impl MosaicApp {
 
     /// The targets in the order they are shown, which is the order a
     /// batch rename numbers them in.
-    fn ordered_targets(&self) -> Vec<PhotoId> {
+    pub(super) fn ordered_targets(&self) -> Vec<PhotoId> {
         let mut targets = self.targets();
         let shown = self
             .selection_key()
@@ -113,7 +113,7 @@ impl MosaicApp {
         targets
     }
 
-    fn target_paths(&self) -> Vec<PathBuf> {
+    pub(super) fn target_paths(&self) -> Vec<PathBuf> {
         let targets = self.ordered_targets();
         targets
             .iter()

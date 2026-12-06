@@ -181,7 +181,7 @@ pub fn render_working(working: &Working, edits: &Edits) -> Arc<RenderImage> {
     to_render_image(working.render(edits))
 }
 
-fn to_render_image(img: DynamicImage) -> Arc<RenderImage> {
+pub fn to_render_image(img: DynamicImage) -> Arc<RenderImage> {
     let mut buffer = img.into_rgba8();
     // The renderer wants blue first.
     for pixel in buffer.as_chunks_mut::<4>().0 {

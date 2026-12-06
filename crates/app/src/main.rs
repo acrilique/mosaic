@@ -8,6 +8,11 @@ use std::path::PathBuf;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
+/// Where exports go until another place is chosen, inside the system's
+/// Pictures folder: apart from the photos, as Picasa's `Picasa/Exports`
+/// was. Not translated, or a change of language would start a second one.
+const EXPORTS: &str = "Mosaic/Exports";
+
 fn main() {
     // Folders given on the command line are shown for this run only;
     // otherwise the remembered ones are used and changes to them are saved.
@@ -38,5 +43,9 @@ fn main() {
         cache_dir,
         picasa_dirs: model::find_picasa_dirs(),
         watch: true,
+        export_dir: dirs::picture_dir()
+            .or_else(dirs::home_dir)
+            .map(|pictures| pictures.join(EXPORTS)),
+        outside: std::sync::Arc::new(ui::System),
     });
 }

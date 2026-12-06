@@ -11,12 +11,16 @@
 mod bottom;
 mod dialogs;
 mod edit;
+mod export;
+#[cfg(test)]
+mod export_tests;
 mod folders;
 mod library;
 mod organise;
 #[cfg(test)]
 mod organise_tests;
 mod panel;
+mod print;
 mod show;
 #[cfg(test)]
 mod show_tests;
@@ -79,7 +83,9 @@ actions!(
         ZoomActual,
         FullScreen,
         Slideshow,
-        PlayPause
+        PlayPause,
+        Export,
+        Print
     ]
 );
 
@@ -242,6 +248,15 @@ pub struct MosaicApp {
     indexed: u64,
     /// The Folder Manager, while its dialog is open.
     folder_manager: Option<gpui_kit::WeakEntity<folders::FolderManager>>,
+    export_dialog: Option<gpui_kit::WeakEntity<export::ExportDialog>>,
+    print_dialog: Option<gpui_kit::WeakEntity<print::PrintDialog>>,
+    /// Where an export goes when no place has been chosen yet.
+    export_dir: Option<PathBuf>,
+    /// Where the sheets of the last print are written.
+    print_dir: PathBuf,
+    outside: Arc<dyn Outside>,
+    /// What the last export or print said when it ended.
+    report: Option<Vec<String>>,
 
     /// Bumped whenever `library.collections` changes.
     generation: u64,
@@ -271,6 +286,8 @@ pub struct MosaicApp {
     _subscriptions: Vec<Subscription>,
 }
 
+pub use print::{Outside, System};
+
 type Pending = Box<dyn FnOnce(&mut MosaicApp, &mut Window, &mut Context<MosaicApp>)>;
 
 pub struct Config {
@@ -285,6 +302,10 @@ pub struct Config {
     pub picasa_dirs: Vec<PathBuf>,
     /// Whether to follow changes in the folders as they happen.
     pub watch: bool,
+    /// Where exports go until the user chooses a place.
+    pub export_dir: Option<PathBuf>,
+    /// The printers, and the programs files are opened with.
+    pub outside: Arc<dyn Outside>,
 }
 
 pub fn run(config: Config) {
@@ -342,6 +363,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-z", Undo, Some("Mosaic")),
         KeyBinding::new("ctrl-y", Redo, Some("Mosaic")),
         KeyBinding::new("ctrl-s", Save, Some("Mosaic")),
+        KeyBinding::new("ctrl-shift-s", Export, Some("Mosaic")),
+        KeyBinding::new("ctrl-p", Print, Some("Mosaic")),
         KeyBinding::new("ctrl-n", NewAlbum, Some("Mosaic")),
         KeyBinding::new("f2", Rename, Some("Mosaic")),
         KeyBinding::new("delete", Delete, Some("Mosaic")),
@@ -445,6 +468,12 @@ impl MosaicApp {
             pending: Vec::new(),
             indexed: 0,
             folder_manager: None,
+            export_dialog: None,
+            print_dialog: None,
+            export_dir: config.export_dir,
+            print_dir: config.cache_dir.join("print"),
+            outside: config.outside,
+            report: None,
             generation: 0,
             layout: (0, 0, u64::MAX),
             rows: Vec::new(),
@@ -1350,6 +1379,10 @@ impl Render for MosaicApp {
             .on_action(cx.listener(|view, _: &Undo, window, cx| view.undo(window, cx)))
             .on_action(cx.listener(|view, _: &Redo, window, cx| view.redo(window, cx)))
             .on_action(cx.listener(|view, _: &Save, window, cx| view.save_targets(window, cx)))
+            .on_action(cx.listener(|view, _: &Export, window, cx| {
+                view.export_dialog(window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &Print, window, cx| view.print_dialog(window, cx)))
             .on_action(cx.listener(|view, _: &Previous, window, cx| {
                 view.step_show(false, window, cx);
             }))

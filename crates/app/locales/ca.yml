@@ -55,6 +55,9 @@ menu:
     zoom_actual: Mida real
     full_screen: Pantalla completa
     slideshow: Presentació de diapositives
+    export: Exporta la imatge a una carpeta…
+    print: Imprimeix…
+    contact_sheet: Imprimeix el full de contactes…
 toolbar:
     add_folder: Afegeix una carpeta…
     filters: Filtres
@@ -66,6 +69,7 @@ toolbar:
 dialog:
     add_folder: Afegeix la carpeta
     ok: D'acord
+    close: Tanca
 group:
     albums: Àlbums
     people: Persones
@@ -99,6 +103,8 @@ status:
     saving: S'està desant…
     unsaved: Edicions no desades al fitxer
     working: S'està treballant…
+    exporting: S'està exportant…
+    printing: S'estan preparant les pàgines…
 tray:
     title: Safata de fotos
     add_star: Afegeix una estrella
@@ -106,6 +112,8 @@ tray:
     rotate_cw: Gira en sentit horari
     rotate_ccw: Gira en sentit antihorari
     slideshow: Reprodueix una presentació de diapositives
+    export: Exporta còpies a una carpeta
+    print: Imprimeix
 viewer:
     back: Torna a la biblioteca
     failed: No s'ha pogut obrir aquesta imatge.
@@ -244,6 +252,71 @@ move:
     new_folder: Mou a una carpeta nova
     folder_name: Nom de la carpeta
     new_folder_in: La carpeta es crearà a %{folder}.
+export:
+    title: Exporta a una carpeta
+    ok: Exporta
+    count:
+        one: S'exportarà %{n} imatge, amb les seves edicions. L'original es deixa tal com és.
+        other: S'exportaran %{n} imatges, amb les seves edicions. Els originals es deixen tal com són.
+    location: Ubicació de l'exportació
+    no_location: Encara no s'ha triat cap carpeta
+    browse: Navega…
+    choose: Exporta aquí
+    folder: Nom de la carpeta exportada
+    size: Mida de la imatge
+    original: Utilitza la mida original
+    resize: Redimensiona a
+    pixels: '%{n} píxels'
+    quality: Qualitat de la imatge
+    automatic: Automàtica
+    normal: Normal
+    maximum: Màxima
+    minimum: Mínima
+    custom: Personalitzada
+    watermark: Marca d'aigua
+    add_watermark: Afegeix una marca d'aigua
+    done:
+        one: S'ha exportat %{n} imatge a %{folder}.
+        other: S'han exportat %{n} imatges a %{folder}.
+    converted:
+        one: "%{n} imatge en un altre format s'ha exportat com a JPEG."
+        other: "%{n} imatges en altres formats s'han exportat com a JPEG."
+    unsupported: "%{file} s'ha deixat fora: té edicions que Mosaic encara no pot mostrar (%{edits})."
+    in_library: Aquesta carpeta és dins de la biblioteca, de manera que les còpies també hi apareixen com a imatges.
+    show: Mostra la carpeta
+print:
+    title: Imprimeix
+    ok: Imprimeix
+    layout: Disseny d'impressió
+    wallet: Cartera
+    3x5: '3,5 × 5: 9 × 13 cm'
+    4x6: '4 × 6: 10 × 15 cm'
+    5x7: '5 × 7: 13 × 18 cm'
+    8x10: '8 × 10: 20 × 25 cm'
+    full_page: Pàgina sencera
+    contact_sheet: Full de contactes
+    shrink: Redueix fins que hi càpiga
+    crop: Retalla fins que hi càpiga
+    text: Text sota cada imatge
+    no_text: Cap
+    caption: Peu de foto
+    file_name: Nom del fitxer
+    paper: Paper
+    letter: Carta
+    copies: Còpies per imatge
+    printer: Impressora
+    viewer: Obre com a PDF
+    viewer_hint: Les pàgines s'obriran al vostre visor de PDF; imprimiu-les des d'allà, a mida real.
+    page: Pàgina %{page} de %{pages}
+    held_back:
+        one: "%{n} imatge no s'imprimirà: té edicions que Mosaic encara no pot mostrar."
+        other: "%{n} imatges no s'imprimiran: tenen edicions que Mosaic encara no pot mostrar."
+    pages:
+        one: '%{n} pàgina'
+        other: '%{n} pàgines'
+    sent: S'han enviat %{pages} a %{printer}.
+    opened: S'han obert %{pages} al vostre visor de PDF. Imprimiu-les des d'allà, a mida real.
+    open_again: Torna a obrir
 tags:
     title: Etiquetes
     add: Afegeix una etiqueta
@@ -267,6 +340,9 @@ error:
     file: '%{file}: %{error}'
     remember_album: "No s'ha pogut recordar l'àlbum: %{error}"
     remember_settings: "No s'ha pogut recordar la configuració: %{error}"
+    export_nowhere: Trieu una carpeta on exportar.
+    export_own_folder: "No s'ha exportat res: %{folder} és la carpeta on són les imatges. Trieu una altra ubicació o un altre nom de carpeta."
+    print: "No s'ha pogut imprimir: %{error}"
     tags_unsupported:
         one: Les etiquetes només es poden desar en fitxers JPEG; %{n} foto s'ha deixat com estava.
         other: Les etiquetes només es poden desar en fitxers JPEG; %{n} fotos s'han deixat com estaven.

@@ -4,10 +4,10 @@
 //! (Seen in a real library: of 598 saved photos, the 18 that still had edits
 //! beside them had been edited again after saving.)
 
-use std::io::BufReader;
+use std::io::{BufReader, Cursor};
 use std::path::Path;
 
-use image::{DynamicImage, ImageDecoder, ImageReader, ImageResult, RgbImage};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult, RgbImage};
 use picasa_format::{Filter, ImageMeta, Rect64, TextBlock};
 
 use crate::ops::{effects, geometry, tone};
@@ -328,6 +328,17 @@ pub fn dimensions(path: &Path) -> Option<(u32, u32)> {
         .ok()?
         .into_dimensions()
         .ok()
+}
+
+/// A picture held in memory, upright, and the format it was stored in.
+pub(crate) fn decode_oriented(bytes: &[u8]) -> ImageResult<(Option<ImageFormat>, DynamicImage)> {
+    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let format = reader.format();
+    let mut decoder = reader.into_decoder()?;
+    let orientation = decoder.orientation()?;
+    let mut img = DynamicImage::from_decoder(decoder)?;
+    img.apply_orientation(orientation);
+    Ok((format, img))
 }
 
 pub fn load_oriented(path: &Path) -> ImageResult<DynamicImage> {

@@ -5,6 +5,8 @@ use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use mosaic_library::export::{Quality, Size};
+use mosaic_library::print::{Fit, Label, Layout, Paper};
 use picasa_format::{Album, FolderMeta, IniDocument};
 
 use crate::model::{FolderSort, FolderView, PhotoSort, View};
@@ -114,12 +116,73 @@ pub fn save_roots(file: &Path, roots: &[Root]) -> io::Result<()> {
     write_whole(file, text.as_bytes())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// What the Export dialog was last set to.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ExportSettings {
+    /// The folder the exported folders are made in.
+    pub location: Option<PathBuf>,
+    pub size: Size,
+    pub quality: Quality,
+    pub watermark: String,
+    /// The text is kept for the next time even when it is not used.
+    pub watermark_on: bool,
+}
+
+/// What the Print dialog was last set to. The number of copies is not
+/// remembered: a second set is asked for seldom, and printed by mistake
+/// expensively.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrintSettings {
+    pub paper: Paper,
+    pub layout: Layout,
+    pub fit: Fit,
+    pub label: Label,
+    /// `None` opens the pages in the system's PDF viewer.
+    pub printer: Option<String>,
+}
+
+impl Default for PrintSettings {
+    fn default() -> Self {
+        PrintSettings {
+            paper: local_paper(),
+            layout: Layout::default(),
+            fit: Fit::default(),
+            label: Label::default(),
+            printer: None,
+        }
+    }
+}
+
+/// Letter where it is the paper sold (North America, mostly), else A4.
+fn local_paper() -> Paper {
+    let locale = sys_locale::get_locale().unwrap_or_default();
+    let region = locale.split(['-', '_', '.']).nth(1).unwrap_or_default();
+    let letter = ["US", "CA", "MX", "PH", "CL", "CO", "VE", "PR"];
+    if letter.contains(&region.to_ascii_uppercase().as_str()) {
+        Paper::Letter
+    } else {
+        Paper::A4
+    }
+}
+
+const LAYOUTS: [(Layout, &str); 7] = [
+    (Layout::Wallet, "wallet"),
+    (Layout::ThreeByFive, "3.5x5"),
+    (Layout::FourBySix, "4x6"),
+    (Layout::FiveBySeven, "5x7"),
+    (Layout::EightByTen, "8x10"),
+    (Layout::FullPage, "page"),
+    (Layout::ContactSheet, "contact"),
+];
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub view: View,
     pub tags_panel: bool,
     /// How long the slideshow stays on each photo.
     pub slideshow_seconds: u8,
+    pub export: ExportSettings,
+    pub print: PrintSettings,
 }
 
 /// The display times Picasa's slideshow offered.
@@ -131,18 +194,25 @@ impl Default for Settings {
             view: View::default(),
             tags_panel: false,
             slideshow_seconds: 3,
+            export: ExportSettings::default(),
+            print: PrintSettings::default(),
         }
     }
 }
 
 const VIEW: &str = "View";
 const SLIDESHOW: &str = "Slideshow";
+const EXPORT: &str = "Export";
+const PRINT: &str = "Print";
 
 impl Settings {
     pub fn load(file: &Path) -> Self {
         let doc = IniDocument::parse(&std::fs::read(file).unwrap_or_default());
         let get = |key: &str| doc.section(VIEW).and_then(|section| section.get(key));
         let on = |key: &str| get(key) == Some("yes");
+        let export = |key: &str| doc.section(EXPORT).and_then(|section| section.get(key));
+        let print = |key: &str| doc.section(PRINT).and_then(|section| section.get(key));
+        let defaults = Settings::default();
         Settings {
             view: View {
                 folders: get("folders")
@@ -162,11 +232,54 @@ impl Settings {
                 .section(SLIDESHOW)
                 .and_then(|section| section.get("seconds")?.parse().ok())
                 .filter(|seconds| SLIDESHOW_SECONDS.contains(seconds))
-                .unwrap_or(Settings::default().slideshow_seconds),
+                .unwrap_or(defaults.slideshow_seconds),
+            export: ExportSettings {
+                location: export("location")
+                    .filter(|location| !location.is_empty())
+                    .map(PathBuf::from),
+                size: export("size")
+                    .and_then(|size| size.parse().ok())
+                    .map_or(Size::Original, Size::LongestSide),
+                quality: match export("quality") {
+                    Some("normal") => Quality::Normal,
+                    Some("maximum") => Quality::Maximum,
+                    Some("minimum") => Quality::Minimum,
+                    Some(level) => level.parse().map_or(Quality::Automatic, |level: u8| {
+                        Quality::Custom(level.clamp(1, 100))
+                    }),
+                    None => Quality::Automatic,
+                },
+                watermark: export("watermark").unwrap_or_default().to_owned(),
+                watermark_on: export("watermark_on") == Some("yes"),
+            },
+            print: PrintSettings {
+                paper: match print("paper") {
+                    Some("a4") => Paper::A4,
+                    Some("letter") => Paper::Letter,
+                    _ => defaults.print.paper,
+                },
+                layout: LAYOUTS
+                    .iter()
+                    .find(|(_, id)| print("layout") == Some(id))
+                    .map_or(defaults.print.layout, |(layout, _)| *layout),
+                fit: if print("fit") == Some("crop") {
+                    Fit::Crop
+                } else {
+                    Fit::Shrink
+                },
+                label: match print("label") {
+                    Some("caption") => Label::Caption,
+                    Some("name") => Label::FileName,
+                    _ => Label::None,
+                },
+                printer: print("printer")
+                    .filter(|printer| !printer.is_empty())
+                    .map(str::to_owned),
+            },
         }
     }
 
-    pub fn save(self, file: &Path) -> io::Result<()> {
+    pub fn save(&self, file: &Path) -> io::Result<()> {
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -183,6 +296,61 @@ impl Settings {
         section.set("tags", yes_no(self.tags_panel));
         doc.section_or_insert(SLIDESHOW)
             .set("seconds", &self.slideshow_seconds.to_string());
+
+        let section = doc.section_or_insert(EXPORT);
+        let location = self.export.location.as_ref();
+        section.set(
+            "location",
+            &location.map_or_default(|l| l.to_string_lossy().into_owned()),
+        );
+        section.set(
+            "size",
+            &match self.export.size {
+                Size::Original => "original".to_owned(),
+                Size::LongestSide(longest) => longest.to_string(),
+            },
+        );
+        section.set(
+            "quality",
+            &match self.export.quality {
+                Quality::Automatic => "automatic".to_owned(),
+                Quality::Normal => "normal".to_owned(),
+                Quality::Maximum => "maximum".to_owned(),
+                Quality::Minimum => "minimum".to_owned(),
+                Quality::Custom(level) => level.to_string(),
+            },
+        );
+        section.set("watermark", &self.export.watermark);
+        section.set("watermark_on", yes_no(self.export.watermark_on));
+
+        let section = doc.section_or_insert(PRINT);
+        section.set(
+            "paper",
+            match self.print.paper {
+                Paper::A4 => "a4",
+                Paper::Letter => "letter",
+            },
+        );
+        let layout = LAYOUTS
+            .iter()
+            .find(|(layout, _)| *layout == self.print.layout);
+        section.set("layout", layout.map_or("4x6", |(_, id)| id));
+        section.set(
+            "fit",
+            match self.print.fit {
+                Fit::Shrink => "shrink",
+                Fit::Crop => "crop",
+            },
+        );
+        section.set(
+            "label",
+            match self.print.label {
+                Label::None => "none",
+                Label::Caption => "caption",
+                Label::FileName => "name",
+            },
+        );
+        section.set("printer", self.print.printer.as_deref().unwrap_or_default());
         write_whole(file, &doc.to_bytes())
     }
 }
@@ -318,6 +486,20 @@ mod tests {
             },
             tags_panel: true,
             slideshow_seconds: 7,
+            export: ExportSettings {
+                location: Some(PathBuf::from("/media/usb stick/Per enviar")),
+                size: Size::LongestSide(1600),
+                quality: Quality::Custom(72),
+                watermark: "© Família Simó".to_owned(),
+                watermark_on: true,
+            },
+            print: PrintSettings {
+                paper: Paper::Letter,
+                layout: Layout::ContactSheet,
+                fit: Fit::Crop,
+                label: Label::FileName,
+                printer: Some("Office_Laser".to_owned()),
+            },
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), settings);

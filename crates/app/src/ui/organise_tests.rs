@@ -57,14 +57,14 @@ impl Fixture {
     }
 
     /// The thumbnail of a photo of a collection, by its place in it.
-    fn thumb(&mut self, title: &str, photo: usize) -> (&'static str, usize) {
+    pub(super) fn thumb(&mut self, title: &str, photo: usize) -> (&'static str, usize) {
         let first = show(self, title);
         let columns = self.read(|view| view.layout.0);
         ("thumb", (first + photo / columns) * 1000 + photo % columns)
     }
 
     /// Clicks photos of a collection: the first alone, the rest added.
-    fn select(&mut self, title: &str, photos: &[usize]) {
+    pub(super) fn select(&mut self, title: &str, photos: &[usize]) {
         for (n, &photo) in photos.iter().enumerate() {
             let thumb = self.thumb(title, photo);
             let modifiers = if n == 0 {
@@ -76,7 +76,7 @@ impl Fixture {
         }
     }
 
-    fn error(&mut self) -> Option<String> {
+    pub(super) fn error(&mut self) -> Option<String> {
         self.read(|view| view.error.clone())
     }
 }

@@ -3,6 +3,7 @@
 //! or deleted.
 
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::component::WindowExt as _;
@@ -11,8 +12,9 @@ use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, Focusable as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::*;
@@ -22,6 +24,9 @@ type Confirm = Rc<dyn Fn(&mut MosaicApp, &mut Window, &mut Context<MosaicApp>)>;
 pub(super) struct Form {
     pub title: SharedString,
     pub ok: SharedString,
+    /// What the button that only closes the dialog says; `None` leaves
+    /// that button out, for a dialog that only tells something.
+    pub cancel: Option<SharedString>,
     /// The button is drawn as one that destroys something.
     pub danger: bool,
     pub width: f32,
@@ -34,6 +39,7 @@ impl Form {
         Form {
             title,
             ok,
+            cancel: Some(tr!("panel.cancel")),
             danger: false,
             width: 420.,
             input: None,
@@ -124,11 +130,11 @@ impl MosaicApp {
                         .w_full()
                         .justify_end()
                         .gap_2()
-                        .child(
+                        .children(form.cancel.clone().map(|cancel| {
                             Button::new("dialog-cancel")
-                                .label(tr!("panel.cancel"))
-                                .on_click(|_: &ClickEvent, window, cx| window.close_dialog(cx)),
-                        )
+                                .label(cancel)
+                                .on_click(|_: &ClickEvent, window, cx| window.close_dialog(cx))
+                        }))
                         .child(ok.on_click(move |_: &ClickEvent, window, cx| run(window, cx))),
                 )
         });
@@ -149,6 +155,55 @@ impl MosaicApp {
             cx,
             move |_, _| div().child(question.clone()).into_any_element(),
             confirm,
+        );
+    }
+
+    /// Tells what became of a long piece of work: the first line says it,
+    /// the others what went wrong. With `shown`, a button opens that
+    /// file or folder.
+    pub(super) fn report_dialog(
+        &mut self,
+        title: SharedString,
+        lines: Vec<String>,
+        shown: Option<(SharedString, PathBuf)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.report = Some(lines.clone());
+        let mut form = Form::new(title, tr!("dialog.ok"));
+        match &shown {
+            Some((label, _)) => {
+                form.ok = label.clone();
+                form.cancel = Some(tr!("dialog.close"));
+            }
+            None => form.cancel = None,
+        }
+        form.width = 520.;
+        let lines: Vec<SharedString> = lines.into_iter().map(SharedString::from).collect();
+        Self::open_form(
+            form,
+            window,
+            cx,
+            move |_, _| {
+                let (first, rest) = lines.split_first().unzip();
+                v_flex()
+                    .gap_2()
+                    .children(first.cloned().map(|line| div().child(line)))
+                    .child(
+                        v_flex()
+                            .id("report-lines")
+                            .gap_1()
+                            .max_h(px(220.))
+                            .overflow_y_scroll()
+                            .children(rest.into_iter().flatten().cloned().map(note)),
+                    )
+                    .into_any_element()
+            },
+            move |view, _, cx| {
+                if let Some((_, path)) = &shown {
+                    view.outside.open(path, cx);
+                }
+            },
         );
     }
 

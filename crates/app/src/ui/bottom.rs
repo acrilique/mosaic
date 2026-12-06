@@ -133,6 +133,29 @@ impl MosaicApp {
             }))
     }
 
+    /// Picasa's Export button, for what is in the tray.
+    fn export_button(&self, none: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        Button::new("export")
+            .large()
+            .icon(Glyph::FolderOutput)
+            .tooltip(tr!("tray.export"))
+            .disabled(none || self.busy)
+            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                view.export_dialog(window, cx);
+            }))
+    }
+
+    fn print_button(&self, none: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        Button::new("print")
+            .large()
+            .icon(Glyph::Printer)
+            .tooltip(tr!("tray.print"))
+            .disabled(none || self.busy)
+            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                view.print_dialog(window, cx);
+            }))
+    }
+
     /// The bottom right, as in Picasa: how large the thumbnails are, or
     /// the open photo.
     fn size_controls(
@@ -292,6 +315,8 @@ impl MosaicApp {
             )
             .child(self.album_button(none, cx))
             .child(self.slideshow_button(cx))
+            .child(self.export_button(none, cx))
+            .child(self.print_button(none, cx))
             .child(div().flex_1())
             .child(self.tags_button(cx))
             .children(self.size_controls(window, cx))

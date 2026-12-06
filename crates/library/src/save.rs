@@ -26,7 +26,7 @@ use picasa_format::{FolderMeta, ImageMeta};
 use crate::render::Edits;
 
 /// High enough that saving more than once does no visible harm.
-const JPEG_QUALITY: u8 = 95;
+pub(crate) const JPEG_QUALITY: u8 = 95;
 
 /// The keys of an image that describe unsaved edits.
 const EDIT_KEYS: [&str; 5] = ["filters", "crop", "rotate", "text", "textactive"];
@@ -354,7 +354,7 @@ fn filetime(time: SystemTime) -> String {
 
 /// The header segments of a JPEG, from after the start marker up to the
 /// picture data: `(marker, whole segment)`, and where the rest begins.
-fn segments(jpeg: &[u8]) -> (Vec<(u8, &[u8])>, usize) {
+pub(crate) fn segments(jpeg: &[u8]) -> (Vec<(u8, &[u8])>, usize) {
     let mut found = Vec::new();
     let mut at = 2;
     while let Some(&[0xff, marker, high, low]) = jpeg.get(at..at + 4) {
@@ -371,7 +371,7 @@ fn segments(jpeg: &[u8]) -> (Vec<(u8, &[u8])>, usize) {
 /// Copies what the camera and Picasa wrote into the original's header
 /// (EXIF, the caption and tags, the colour profile) into the new file,
 /// which is `size` pixels.
-fn carry_metadata(original: &[u8], encoded: &[u8], size: (u32, u32)) -> Vec<u8> {
+pub(crate) fn carry_metadata(original: &[u8], encoded: &[u8], size: (u32, u32)) -> Vec<u8> {
     if !original.starts_with(&[0xff, 0xd8]) || !encoded.starts_with(&[0xff, 0xd8]) {
         return encoded.to_vec();
     }

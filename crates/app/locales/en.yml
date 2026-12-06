@@ -59,6 +59,9 @@ menu:
     zoom_actual: Actual Size
     full_screen: Full Screen
     slideshow: Slideshow
+    export: Export Picture to Folder…
+    print: Print…
+    contact_sheet: Print Contact Sheet…
 toolbar:
     add_folder: Add Folder…
     filters: Filters
@@ -70,6 +73,7 @@ toolbar:
 dialog:
     add_folder: Add Folder
     ok: OK
+    close: Close
 group:
     albums: Albums
     people: People
@@ -103,6 +107,8 @@ status:
     saving: Saving…
     unsaved: Edits not saved to the file
     working: Working…
+    exporting: Exporting…
+    printing: Preparing the pages…
 tray:
     title: Photo Tray
     add_star: Add a star
@@ -110,6 +116,8 @@ tray:
     rotate_cw: Rotate clockwise
     rotate_ccw: Rotate counter-clockwise
     slideshow: Play a slideshow
+    export: Export copies to a folder
+    print: Print
 viewer:
     back: Back to Library
     failed: This picture could not be opened.
@@ -249,6 +257,71 @@ move:
     new_folder: Move to New Folder
     folder_name: Folder name
     new_folder_in: The folder will be created in %{folder}.
+export:
+    title: Export to Folder
+    ok: Export
+    count:
+        one: '%{n} picture will be exported, with its edits. The original is left as it is.'
+        other: '%{n} pictures will be exported, with their edits. The originals are left as they are.'
+    location: Export location
+    no_location: No folder chosen yet
+    browse: Browse…
+    choose: Export Here
+    folder: Name of exported folder
+    size: Image size
+    original: Use original size
+    resize: Resize to
+    pixels: '%{n} pixels'
+    quality: Image quality
+    automatic: Automatic
+    normal: Normal
+    maximum: Maximum
+    minimum: Minimum
+    custom: Custom
+    watermark: Watermark
+    add_watermark: Add a watermark
+    done:
+        one: '%{n} picture exported to %{folder}.'
+        other: '%{n} pictures exported to %{folder}.'
+    converted:
+        one: '%{n} picture in another format was exported as a JPEG.'
+        other: '%{n} pictures in other formats were exported as JPEG.'
+    unsupported: '%{file} was left out: it has edits Mosaic cannot show yet (%{edits}).'
+    in_library: That folder is inside your library, so the copies show there as pictures too.
+    show: Show Folder
+print:
+    title: Print
+    ok: Print
+    layout: Print layout
+    wallet: Wallet
+    3x5: '3.5 × 5: 9 × 13 cm'
+    4x6: '4 × 6: 10 × 15 cm'
+    5x7: '5 × 7: 13 × 18 cm'
+    8x10: '8 × 10: 20 × 25 cm'
+    full_page: Full Page
+    contact_sheet: Contact Sheet
+    shrink: Shrink to Fit
+    crop: Crop to Fit
+    text: Text under each picture
+    no_text: None
+    caption: Caption
+    file_name: File name
+    paper: Paper
+    letter: Letter
+    copies: Copies per picture
+    printer: Printer
+    viewer: Open as a PDF
+    viewer_hint: The pages will open in your PDF viewer; print them from there, at actual size.
+    page: Page %{page} of %{pages}
+    held_back:
+        one: '%{n} picture will not be printed: it has edits Mosaic cannot show yet.'
+        other: '%{n} pictures will not be printed: they have edits Mosaic cannot show yet.'
+    pages:
+        one: '%{n} page'
+        other: '%{n} pages'
+    sent: '%{pages} sent to %{printer}.'
+    opened: '%{pages} opened in your PDF viewer. Print from there, at actual size.'
+    open_again: Open Again
 tags:
     title: Tags
     add: Add a tag
@@ -272,6 +345,9 @@ error:
     file: '%{file}: %{error}'
     remember_album: 'Could not remember the album: %{error}'
     remember_settings: 'Could not remember the settings: %{error}'
+    export_nowhere: Choose a folder to export to.
+    export_own_folder: 'Nothing was exported: %{folder} is the folder the pictures are in. Choose another location or folder name.'
+    print: 'Could not print: %{error}'
     tags_unsupported:
         one: Tags can only be stored in JPEG files; %{n} picture was left as it was.
         other: Tags can only be stored in JPEG files; %{n} pictures were left as they were.

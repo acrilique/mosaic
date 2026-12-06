@@ -190,7 +190,7 @@ pub fn write(path: &Path, caption: Option<&str>, tags: &[String]) -> io::Result<
 }
 
 /// `None` when the file already says exactly this.
-fn rewrite_jpeg(
+pub(crate) fn rewrite_jpeg(
     bytes: &[u8],
     caption: Option<&str>,
     tags: &[String],

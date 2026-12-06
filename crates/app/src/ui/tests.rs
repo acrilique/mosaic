@@ -2,11 +2,12 @@
 //! window at each stage (needs a GPU; skipped with a note if there is none).
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Context, Entity, HeadlessAppContext, px, size};
 use image::{Rgb, RgbImage};
+use mosaic_library::print::{Paper, Printers};
 
 use super::*;
 use crate::model::tests::temp_dir;
@@ -16,9 +17,37 @@ pub(super) struct Fixture {
     pub cx: HeadlessAppContext,
     pub window: AnyWindowHandle,
     pub view: Entity<MosaicApp>,
-    shots: Option<PathBuf>,
+    pub outside: Arc<Recorded>,
+    pub(super) shots: Option<PathBuf>,
     /// The files outlive this run of the app, for another to find.
     keep: bool,
+}
+
+/// Stands in for the system's printers and programs: what would have
+/// been printed or opened is only noted.
+#[derive(Default)]
+pub(super) struct Recorded {
+    pub printed: Mutex<Vec<(PathBuf, String, Paper)>>,
+    pub opened: Mutex<Vec<PathBuf>>,
+}
+
+impl Outside for Recorded {
+    fn printers(&self) -> Printers {
+        Printers {
+            names: vec!["Office_Laser".to_owned(), "Photo-Inkjet".to_owned()],
+            default: Some("Office_Laser".to_owned()),
+        }
+    }
+
+    fn print(&self, pdf: &Path, printer: &str, paper: Paper, _: &str) -> std::io::Result<()> {
+        let job = (pdf.to_owned(), printer.to_owned(), paper);
+        self.printed.lock().unwrap().push(job);
+        Ok(())
+    }
+
+    fn open(&self, path: &Path, _: &mut App) {
+        self.opened.lock().unwrap().push(path.to_owned());
+    }
 }
 
 /// A picture with some structure, so thumbnails are easy to tell apart.
@@ -132,6 +161,9 @@ impl Fixture {
             r#"<contacts><contact id="8e62398ebda8c1a5" name="Maria Sim&#xF3;"/></contacts>"#,
         )
         .unwrap();
+        let exports = dir.join("exports");
+        let outside = Arc::new(Recorded::default());
+        let shared = outside.clone();
         let (window, view) = cx
             .update(|cx| {
                 gpui_kit::open_window(
@@ -153,6 +185,8 @@ impl Fixture {
                             cache_dir: cache,
                             picasa_dirs: vec![picasa],
                             watch,
+                            export_dir: Some(exports),
+                            outside: shared,
                         };
                         cx.new(|cx| MosaicApp::new(config, window, cx))
                     },
@@ -165,6 +199,7 @@ impl Fixture {
             cx,
             window,
             view,
+            outside,
             shots,
             keep: false,
         };

@@ -12,8 +12,8 @@ library previously managed by Picasa.
   renders photos with camera orientation plus the edits Picasa recorded for
   them, saves edits into the files the way Picasa did, writes captions and
   tags into them, moves, renames and deletes them along with what the ini
-  says of them, and keeps an on-disk thumbnail cache and an index of the
-  library. No UI.
+  says of them, exports copies of them, lays them out on pages to print,
+  and keeps an on-disk thumbnail cache and an index of the library. No UI.
 
 - `crates/app` (`mosaic`): the window, built with gpui (through `gpui-kit`)
   and laid out like Picasa's library.
@@ -26,9 +26,10 @@ library previously managed by Picasa.
 Starring, rotating, editing, hiding and albums write to the folder's
 `.picasa.ini`, as Picasa did. Photos themselves are only modified by File >
 Save, by a caption or a tag, and by moving, renaming or deleting them.
-Thumbnails and the index go to the user cache directory (`~/.cache/mosaic`
-on Linux); which folders are shown, the settings and the list of albums to
-the configuration directory (`~/.config/mosaic`).
+Thumbnails, the index and the pages of the last print go to the user cache
+directory (`~/.cache/mosaic` on Linux); which folders are shown, the
+settings and the list of albums to the configuration directory
+(`~/.config/mosaic`).
 
 ## Organising
 
@@ -82,6 +83,41 @@ Double-click a photo to open it.
   the arrow keys step, Esc leaves. The buttons that come up when the
   pointer moves also set how long each photo stays (1 to 20 seconds),
   which is remembered.
+
+## Exporting and printing
+
+Both work on the selected photos, or the open one, as they look with their
+edits, and leave the photos and the ini as they are. Each also has a button
+beside the slideshow's.
+
+- Export: File > Export Picture to Folder (Ctrl+Shift+S) writes copies into
+  a new folder, named after the album or folder they are from, in a place
+  of your choice: `Mosaic/Exports` in your Pictures folder until you choose
+  one. It refuses to export into the folder the photos themselves are in;
+  into another folder of the library it does, and says that the copies
+  will show there. They can be made smaller (320 to 4096 pixels on the longer
+  side; never larger), written at another JPEG quality (Automatic keeps the
+  original's, Normal is 85, Maximum 100, Minimum 10, or Custom) and given a
+  line of text in the bottom right corner as a watermark. A photo for which
+  none of that changes anything is copied byte for byte; any other is
+  written as a JPEG, with the EXIF, the caption and the tags of the
+  original. A file already there is never replaced: the new one gets a
+  number (`name-1.jpg`). Photos with edits Mosaic cannot draw are left out,
+  and listed when the export ends. The place and the settings are
+  remembered.
+- Print: File > Print (Ctrl+P) lays the photos out on A4 or Letter paper at
+  Picasa's sizes (Wallet, 3.5 × 5, 4 × 6, 5 × 7, 8 × 10, Full Page), as many
+  to a sheet as fit, shrunk or cropped to fit, with the caption or the file
+  name under each if wanted, and as many copies of each as asked for. Folder
+  > Print Contact Sheet does the whole album or folder, thirty to a sheet,
+  each with its name. The dialog shows the sheets as they will print.
+
+  The sheets are written as a PDF. On Linux and macOS it can be sent
+  straight to one of the printers the system's print service (CUPS) knows,
+  at actual size; the printer is only used once you have picked it, and is
+  remembered. Otherwise, and always on Windows, pick "Open as a PDF": the
+  sheets open in your PDF viewer, to be printed from there. Print them at
+  actual size (100%, not "fit to page"), or the 4 × 6 will not be 4 × 6.
 
 ## Editing
 
@@ -145,6 +181,32 @@ integers where Picasa used integers. What differs, knowingly:
   side longer than 8192 pixels is drawn at that size when zoomed in.
 - The slideshow only dissolves from one photo to the next, stops at the
   last one, and has no captions, music or loop.
+- Export writes a JPEG only when it has to draw the picture again. A photo
+  that would come out unchanged is copied as it is, whatever its format,
+  where Picasa wrote every picture again. One in another format that is
+  drawn again becomes a JPEG, as in Picasa; if it had transparency, that is
+  shown on white.
+- Export's Automatic quality is the quality the original's own tables
+  correspond to; how Picasa chose it is not known, nor what number its
+  Minimum stood for (here 10). The size is one of the slider's stops, not
+  any number, and a photo is never enlarged.
+- The watermark is drawn in this computer's sans-serif font, at a size and
+  place that only resemble Picasa's.
+- An exported JPEG keeps the EXIF and IPTC of the original (upright, with
+  the new size, and without the small embedded copy, as after Save), and
+  any XMP unchanged. What another format had besides its caption is not
+  carried over.
+- Printing goes through a PDF, not straight through a printer driver. So
+  there is no choice of paper type, tray or print quality here: the
+  printer's defaults apply, or what the PDF viewer offers. The paper is A4
+  or Letter only, and printers are found on Linux and macOS only.
+- The print layouts have Picasa's names and sizes, but where each print
+  falls on the sheet is this program's. Wallet is 2.5 × 3.5 inches, the
+  contact sheet five across and six down. A print is not centred on what
+  the printer can reach: a printer that cannot print to the edge may cut
+  an 8 × 10 on A4.
+- There are no borders around prints, and the text under them is only the
+  caption or the file name, in one font and size.
 
 The UI tests drive the real window headlessly. To also save pictures of it:
 

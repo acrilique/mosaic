@@ -198,6 +198,7 @@ impl MosaicApp {
     fn folder_menu(&self, view: &Entity<Self>) -> impl IntoElement + use<> {
         let current = self.selection_key().or_else(|| self.current.clone());
         let sort = self.settings.view.photo_sort;
+        let busy = self.busy;
         let view = view.clone();
         menu_button("menu-folder", tr!("menu.folder")).dropdown_menu(
             move |menu: PopupMenu, window, cx| {
@@ -225,6 +226,14 @@ impl MosaicApp {
                     .item(menu_item(&view, tr!("menu.refresh"), |view, window, cx| {
                         view.rescan(true, window, cx);
                     }))
+                    .item(
+                        menu_item(
+                            &view,
+                            tr!("menu.contact_sheet"),
+                            MosaicApp::contact_sheet_dialog,
+                        )
+                        .disabled(current.is_none() || busy),
+                    )
                     .separator();
                 Self::collection_items(menu, &view, current.as_ref())
             },
@@ -313,6 +322,9 @@ impl MosaicApp {
                 })
                 .disabled(!saved),
             )
+            .separator()
+            .item(menu_item(&view, tr!("menu.export"), MosaicApp::export_dialog).disabled(!movable))
+            .item(menu_item(&view, tr!("menu.print"), MosaicApp::print_dialog).disabled(!movable))
             .separator()
             .item(
                 menu_item(

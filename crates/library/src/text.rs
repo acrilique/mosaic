@@ -8,8 +8,8 @@ use std::sync::OnceLock;
 
 use fontdb::{Database, Family, Query, Stretch, Style, Weight};
 use image::RgbImage;
-use picasa_format::TextBlock;
 use picasa_format::text::Align;
+use picasa_format::{TextBlock, TextStyle};
 use tiny_skia::{FillRule, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
 /// Width of a full-strength outline, as a fraction of the text's height.
@@ -202,6 +202,63 @@ fn shape(block: &TextBlock, height: f32) -> Option<(Path, f32, f32)> {
     })?
 }
 
+/// One line in the default font, `height` tall, with its top left corner
+/// at the origin; and how wide it is.
+pub(crate) fn line(text: &str, height: f32) -> Option<(Path, f32)> {
+    let block = TextBlock {
+        text: text.replace('\n', " "),
+        font: default_family(),
+        x: 0.0,
+        y: 0.0,
+        size: 0.0,
+        rotation: 0.0,
+        style: TextStyle::default(),
+    };
+    let (path, width, _) = shape(&block, height)?;
+    Some((path, width))
+}
+
+/// Text height of a watermark, as a fraction of the picture's shorter side.
+const WATERMARK_SIZE: f32 = 0.04;
+/// Below this many pixels the text is no longer readable.
+const WATERMARK_MIN: f32 = 10.0;
+
+/// Writes one line in the bottom right corner, where Picasa's export put
+/// its watermark: white, with a thin dark outline so that it also shows
+/// on a light picture.
+#[expect(clippy::cast_precision_loss, reason = "picture sizes")]
+pub fn watermark(img: &mut RgbImage, text: &str) {
+    let text = text.trim().replace('\n', " ");
+    if text.is_empty() {
+        return;
+    }
+    let (width, height) = (img.width() as f32, img.height() as f32);
+    let mut size = (width.min(height) * WATERMARK_SIZE).max(WATERMARK_MIN);
+    let Some((_, mut text_width)) = line(&text, size) else {
+        return;
+    };
+    // A long line is made smaller rather than cut off.
+    let room = width * 0.94;
+    if text_width > room {
+        size *= room / text_width;
+        text_width = room;
+    }
+    let margin = size * 0.5;
+    let block = TextBlock {
+        text,
+        font: default_family(),
+        x: ((width - text_width - margin) / width).max(0.0),
+        y: ((height - size - margin) / height).max(0.0),
+        size: size / height,
+        rotation: 0.0,
+        style: TextStyle {
+            outline_width: 0.25,
+            ..TextStyle::default()
+        },
+    };
+    draw(img, std::slice::from_ref(&block));
+}
+
 /// Splits `0xAARRGGBB`, with the alpha scaled by `opacity`.
 fn paint(colour: u32, opacity: f32) -> Paint<'static> {
     let [alpha, red, green, blue] = colour.to_be_bytes();
@@ -304,7 +361,6 @@ pub fn draw(img: &mut RgbImage, blocks: &[TextBlock]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use picasa_format::TextStyle;
 
     #[test]
     fn draws_a_caption_where_it_is_placed() {
