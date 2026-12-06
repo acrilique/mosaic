@@ -18,6 +18,8 @@ impl MosaicApp {
     pub(super) fn render_status(&mut self, _: &mut Context<Self>) -> impl IntoElement {
         let text = if let Some(error) = &self.error {
             error.clone()
+        } else if self.busy {
+            t!("status.saving").into_owned()
         } else {
             match self.targets().as_slice() {
                 [] if self.loading => t!("library.loading").into_owned(),
@@ -34,8 +36,13 @@ impl MosaicApp {
                 [id] => {
                     let photo = self.library.photo(*id);
                     let date = DateTime::<Local>::from(photo.modified);
+                    let unsaved = if self.library.info(*id).edits.is_identity() {
+                        String::new()
+                    } else {
+                        format!("      {}", t!("status.unsaved"))
+                    };
                     format!(
-                        "{}      {}  {}      {}",
+                        "{}      {}  {}      {}{unsaved}",
                         photo.file_name,
                         format_date(date.date_naive()),
                         date.format("%H:%M"),
@@ -140,7 +147,7 @@ impl MosaicApp {
             .child(
                 Button::new("rotate-ccw")
                     .large()
-                    .icon(IconName::Undo)
+                    .icon(gpui_kit::assets::IconName::RotateCcw)
                     .tooltip(tr!("tray.rotate_ccw"))
                     .disabled(none)
                     .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
@@ -150,7 +157,7 @@ impl MosaicApp {
             .child(
                 Button::new("rotate-cw")
                     .large()
-                    .icon(IconName::Redo)
+                    .icon(gpui_kit::assets::IconName::RotateCw)
                     .tooltip(tr!("tray.rotate_cw"))
                     .disabled(none)
                     .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {

@@ -14,8 +14,10 @@ pub mod filters;
 pub mod folder;
 pub mod ini;
 pub mod rect;
+pub mod text;
 
 pub use filters::Filter;
 pub use folder::{Album, Face, FolderMeta, ImageMeta};
 pub use ini::{IniDocument, Section};
 pub use rect::Rect64;
+pub use text::{TextBlock, TextStyle};

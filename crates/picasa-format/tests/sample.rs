@@ -191,3 +191,76 @@ fn real_library_round_trips() {
         "not reproduced exactly: {different:?}"
     );
 }
+
+#[test]
+fn filters_redo_and_text_are_written_like_picasa() {
+    use picasa_format::{Filter, TextBlock, TextStyle};
+
+    let mut meta = FolderMeta::parse(b"[a.jpg]\r\nstar=yes\r\n");
+    let crop = Rect64::parse("199a2666e665d999").unwrap();
+    let list = vec![
+        Filter::crop64(crop),
+        Filter::with_args("fill", [picasa_format::filters::number(0.25)]),
+        Filter::flag("sepia"),
+    ];
+    meta.set_filters("a.jpg", &list);
+    meta.set_redo("a.jpg", &[Filter::flag("bw")]);
+    meta.set_text(
+        "a.jpg",
+        &[TextBlock {
+            text: "Hola".into(),
+            font: "Arial".into(),
+            x: 0.5,
+            y: 0.5,
+            size: 0.1,
+            rotation: 0.0,
+            style: TextStyle::default(),
+        }],
+    );
+    let text = String::from_utf8(meta.doc.to_bytes()).unwrap();
+    assert!(text.contains(
+        "filters=crop64=1,199a2666e665d999;fill=1,0.250000;sepia=1;\r\ncrop=rect64(199a2666e665d999)\r\nredo=bw=1;\r\n"
+    ));
+    let image = meta.image("a.jpg").unwrap();
+    assert_eq!(image.filters(), list);
+    assert_eq!(image.redo(), [Filter::flag("bw")]);
+    assert_eq!(image.text()[0].text, "Hola");
+    assert!(image.has_text());
+
+    meta.set_filters("a.jpg", &[]);
+    meta.set_redo("a.jpg", &[]);
+    meta.set_text("a.jpg", &[]);
+    assert_eq!(meta.doc.to_bytes(), b"[a.jpg]\r\nstar=yes\r\n");
+}
+
+#[test]
+fn a_crop_only_in_its_key_outlives_other_edits() {
+    use picasa_format::Filter;
+
+    let ini = b"[a.jpg]\r\ncrop=rect64(199a2666e665d999)\r\n";
+    let mut meta = FolderMeta::parse(ini);
+    meta.set_filters("a.jpg", &[Filter::flag("sepia")]);
+    assert!(meta.image("a.jpg").unwrap().crop().is_some());
+    meta.set_filters("a.jpg", &[]);
+    assert_eq!(meta.doc.to_bytes(), ini);
+
+    // A crop from the list leaves the key when it leaves the list.
+    let crop = Rect64::parse("199a2666e665d999").unwrap();
+    let mut meta = FolderMeta::parse(b"[a.jpg]\r\nstar=yes\r\n");
+    meta.set_filters("a.jpg", &[Filter::crop64(crop), Filter::flag("bw")]);
+    meta.set_filters("a.jpg", &[Filter::flag("bw")]);
+    assert_eq!(meta.image("a.jpg").unwrap().crop(), None);
+}
+
+#[test]
+fn a_crop_switched_off_is_not_written_to_the_key() {
+    let mut meta = FolderMeta::parse(b"[a.jpg]\r\nstar=yes\r\n");
+    let on = picasa_format::filters::parse("crop64=1,199a2666e665d999;");
+    let off = picasa_format::filters::parse("crop64=0,199a2666e665d999;");
+    meta.set_filters("a.jpg", &off);
+    assert_eq!(meta.image("a.jpg").unwrap().crop(), None);
+    meta.set_filters("a.jpg", &on);
+    assert!(meta.image("a.jpg").unwrap().crop().is_some());
+    meta.set_filters("a.jpg", &off);
+    assert_eq!(meta.image("a.jpg").unwrap().crop(), None);
+}

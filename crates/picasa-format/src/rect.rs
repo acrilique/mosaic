@@ -44,6 +44,23 @@ impl Rect64 {
         format!("{v:x}")
     }
 
+    /// Fractions outside 0 to 1 are clamped to the picture's edge.
+    #[must_use]
+    pub fn from_fractions(left: f32, top: f32, right: f32, bottom: f32) -> Self {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped to the range of u16 first"
+        )]
+        let edge = |v: f32| (v.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16;
+        Rect64 {
+            left: edge(left),
+            top: edge(top),
+            right: edge(right),
+            bottom: edge(bottom),
+        }
+    }
+
     #[must_use]
     pub fn to_fractions(self) -> (f32, f32, f32, f32) {
         let f = |v: u16| f32::from(v) / f32::from(u16::MAX);

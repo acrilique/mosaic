@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Context, Entity, HeadlessAppContext, px, size};
 use image::{Rgb, RgbImage};
 
 use super::*;
@@ -92,7 +92,7 @@ impl Fixture {
 
         let mut cx = HeadlessAppContext::with_platform(
             gpui_kit::platform::current_platform(true).text_system(),
-            Arc::new(gpui_kit::assets::Assets),
+            Arc::new(gpui_kit::assets::AllAssets),
             gpui_kit::platform::current_headless_renderer,
         );
         cx.update(|cx| {
@@ -338,4 +338,279 @@ fn viewer_opens_steps_and_closes() {
 
     show(&mut fx, "Nadal 2014");
     assert_eq!(fx.read(|view| view.current.clone()), Some(Key::Folder(1)));
+}
+
+impl Fixture {
+    fn update(
+        &mut self,
+        change: impl FnOnce(&mut MosaicApp, &mut Window, &mut Context<MosaicApp>),
+    ) {
+        let view = self.view.clone();
+        self.act(|window, cx| view.update(cx, |view, cx| change(view, window, cx)));
+    }
+
+    /// The ini lines of one photo.
+    fn section(&self, folder: &str, file: &str) -> String {
+        let ini = self.ini(folder);
+        let Some(start) = ini.find(&format!("[{file}]\r\n")) else {
+            return String::new();
+        };
+        let body = &ini[start + file.len() + 4..];
+        body[..body.find('[').unwrap_or(body.len())].to_owned()
+    }
+
+    fn open(&mut self, title: &str, photo: usize) {
+        let row = show(self, title);
+        self.act(|window, cx| window.double_click(("thumb", row * 1000 + photo), cx));
+    }
+}
+
+#[test]
+fn edits_are_recorded_undone_and_redone_like_picasa() {
+    use super::edit::{Knob, Tab};
+
+    let mut fx = Fixture::new("ui-edit");
+    fx.open("Varis", 0);
+    fx.shot("5-basic-fixes");
+
+    fx.act(|window, cx| window.click("tab-effects", cx));
+    assert_eq!(
+        fx.read(|view| view.viewer.as_ref().unwrap().tab),
+        Tab::Effects
+    );
+    assert_eq!(
+        fx.read(|view| view.viewer.as_ref().unwrap().previews.len()),
+        12
+    );
+    fx.shot("6-effects");
+    fx.act(|window, cx| window.click("effect-sepia", cx));
+    assert_eq!(fx.section("Varis", "foto_01.jpg"), "filters=sepia=1;\r\n");
+
+    // Undo keeps what it took back, as Picasa does, so Redo survives a restart.
+    fx.act(|window, cx| window.click("undo", cx));
+    assert_eq!(fx.section("Varis", "foto_01.jpg"), "redo=sepia=1;\r\n");
+    fx.act(|window, cx| window.press("ctrl-y", cx));
+    assert_eq!(fx.section("Varis", "foto_01.jpg"), "filters=sepia=1;\r\n");
+
+    fx.act(|window, cx| window.click("tab-basic", cx));
+    fx.act(|window, cx| window.click("tool-lucky", cx));
+    assert_eq!(
+        fx.section("Varis", "foto_01.jpg"),
+        "filters=sepia=1;enhance=1;\r\n"
+    );
+
+    // An effect with settings opens its own panel and is added on Apply.
+    fx.act(|window, cx| window.click("tab-effects", cx));
+    fx.act(|window, cx| window.click("effect-sat", cx));
+    assert_eq!(
+        fx.section("Varis", "foto_01.jpg"),
+        "filters=sepia=1;enhance=1;\r\n"
+    );
+    fx.shot("7-effect-settings");
+    fx.act(|window, cx| window.click("apply", cx));
+    assert_eq!(
+        fx.section("Varis", "foto_01.jpg"),
+        "filters=sepia=1;enhance=1;sat=1,0.161800;\r\n"
+    );
+    fx.act(|window, cx| window.click("effect-radsat", cx));
+    fx.act(|window, cx| window.press("escape", cx));
+    assert!(fx.read(|view| view.viewer.as_ref().is_some_and(|v| v.tool.is_none())));
+
+    // The tuning sliders shape one edit for as long as the tab is open.
+    fx.act(|window, cx| window.click("tab-tuning", cx));
+    let tune = |fx: &mut Fixture, knob: Knob, value: f32| {
+        fx.update(move |view, window, cx| {
+            view.knob(knob)
+                .update(cx, |slider, cx| slider.set_value(value, window, cx));
+            view.on_knob(knob, value, false, window, cx);
+            view.on_knob(knob, value, true, window, cx);
+        });
+    };
+    tune(&mut fx, Knob::Shadows, 0.12);
+    tune(&mut fx, Knob::Temperature, -0.5);
+    fx.shot("8-tuning");
+    assert!(fx.section("Varis", "foto_01.jpg").ends_with(
+        "sat=1,0.161800;finetune2=1,0.000000,0.000000,0.120000,00000000,-0.500000;\r\n"
+    ));
+    tune(&mut fx, Knob::Shadows, 0.);
+    tune(&mut fx, Knob::Temperature, 0.);
+    assert!(
+        fx.section("Varis", "foto_01.jpg")
+            .ends_with("sat=1,0.161800;\r\n")
+    );
+}
+
+#[test]
+fn straighten_crop_and_text_tools() {
+    use super::edit::{Knob, Tool};
+
+    let mut fx = Fixture::new("ui-tools");
+    fx.open("Varis", 0);
+    fx.act(|window, cx| window.click("tool-straighten", cx));
+    fx.update(|view, window, cx| view.on_knob(Knob::Straighten, 0.5, true, window, cx));
+    fx.shot("9-straighten");
+    fx.act(|window, cx| window.click("apply", cx));
+    assert_eq!(
+        fx.section("Varis", "foto_01.jpg"),
+        "filters=tilt=1,0.500000,0.000000;\r\n"
+    );
+
+    // Cropping: drag a rectangle on the picture, then Apply.
+    fx.act(|window, cx| window.click("tool-crop", cx));
+    let bounds = fx.read(|view| view.viewer.as_ref().unwrap().bounds.get());
+    // The whole frame is shown while cropping (this photo stands upright).
+    assert_eq!(
+        fx.read(|view| view.viewer.as_ref().unwrap().pixels),
+        Some((150, 200))
+    );
+    let at = |fx: f32, fy: f32| {
+        gpui_kit::point(
+            bounds.origin.x + bounds.size.width * fx,
+            bounds.origin.y + bounds.size.height * fy,
+        )
+    };
+    fx.act(|window, cx| window.drag(at(0.25, 0.2), at(0.75, 0.8), cx));
+    let rect = fx.read(|view| match &view.viewer.as_ref().unwrap().tool {
+        Some(Tool::Crop { rect, .. }) => *rect,
+        _ => None,
+    });
+    let drawn = rect.expect("a rectangle was drawn");
+    for (edge, wanted) in drawn.into_iter().zip([0.25, 0.2, 0.75, 0.8]) {
+        assert!((edge - wanted).abs() < 0.02, "{drawn:?}");
+    }
+    fx.shot("10-crop");
+    // A shape from the list replaces it with the largest one that fits.
+    fx.act(|window, cx| window.click(("crop-shape", 2usize), cx));
+    let square = fx.read(|view| match &view.viewer.as_ref().unwrap().tool {
+        Some(Tool::Crop { rect, .. }) => rect.unwrap(),
+        _ => panic!("crop tool closed"),
+    });
+    let (width, height) = (
+        (square[2] - square[0]) * 150.,
+        (square[3] - square[1]) * 200.,
+    );
+    assert!((width - height).abs() < 2., "{width} {height}");
+    fx.act(|window, cx| window.click("apply", cx));
+    let section = fx.section("Varis", "foto_01.jpg");
+    assert!(
+        section.contains(";crop64=1,") && section.contains("\r\ncrop=rect64("),
+        "{section}"
+    );
+    let (width, height) = fx
+        .read(|view| view.viewer.as_ref().unwrap().pixels)
+        .unwrap();
+    assert!(
+        width.abs_diff(height) <= 2 && width < 150,
+        "{width} {height}"
+    );
+    assert_eq!(fx.read(|view| view.error.clone()), None);
+
+    // The caption goes into its own key, in Picasa's form.
+    fx.act(|window, cx| window.click("tool-text", cx));
+    fx.update(|view, window, cx| {
+        view.caption
+            .update(cx, |input, cx| input.set_value("Estiu", window, cx));
+        view.change_tool(window, cx, |tool| {
+            if let Tool::Text { block, .. } = tool {
+                block.text = "Estiu".into();
+            }
+        });
+    });
+    fx.act(|window, cx| window.click("text-bold", cx));
+    fx.shot("11-text");
+    fx.act(|window, cx| window.click("apply", cx));
+    let section = fx.section("Varis", "foto_01.jpg");
+    assert!(
+        section.contains("text=1;") && section.contains(";5;Estiu;"),
+        "{section}"
+    );
+    assert!(
+        section.contains(",700,2,49152;;\r\ntextactive=1\r\n"),
+        "{section}"
+    );
+    assert_eq!(
+        fx.read(|view| view
+            .library
+            .info(view.viewer.as_ref().unwrap().id)
+            .edits
+            .text
+            .len()),
+        1
+    );
+}
+
+#[test]
+fn save_revert_and_batch_edits() {
+    let mut fx = Fixture::new("ui-save");
+    let folder = fx.dir.join("photos/Varis");
+    let before = std::fs::read(folder.join("foto_02.jpg")).unwrap();
+
+    // Batch: an edit for two photos at once, then copied to a third.
+    let row = show(&mut fx, "Varis");
+    fx.act(|window, cx| window.click(("thumb", row * 1000 + 1), cx));
+    fx.act(|window, cx| {
+        window.click_with_modifiers(
+            ("thumb", row * 1000 + 2),
+            gpui_kit::Modifiers::control(),
+            cx,
+        );
+    });
+    fx.update(|view, window, cx| view.batch_edit("bw", window, cx));
+    fx.update(|view, window, cx| view.batch_edit("unsharp2", window, cx));
+    for file in ["foto_02.jpg", "foto_03.jpg"] {
+        assert_eq!(
+            fx.section("Varis", file),
+            "filters=bw=1;unsharp2=1,0.600000;\r\n"
+        );
+    }
+    fx.update(|view, _, cx| view.copy_effects(cx));
+    fx.act(|window, cx| window.click(("thumb", row * 1000 + 3), cx));
+    fx.update(MosaicApp::paste_effects);
+    assert_eq!(
+        fx.section("Varis", "foto_04.jpg"),
+        "filters=bw=1;unsharp2=1,0.600000;\r\n"
+    );
+    fx.shot("12-batch");
+
+    // Save rewrites the photo and keeps the original where Picasa would.
+    fx.act(|window, cx| window.click(("thumb", row * 1000 + 1), cx));
+    fx.act(|window, cx| window.press("ctrl-s", cx));
+    assert_eq!(fx.read(|view| view.error.clone()), None);
+    assert_eq!(fx.section("Varis", "foto_02.jpg"), "");
+    let kept = folder.join(".picasaoriginals/foto_02.jpg");
+    assert_eq!(std::fs::read(&kept).unwrap(), before);
+    let saved = image::open(folder.join("foto_02.jpg")).unwrap().to_rgb8();
+    assert!(
+        saved
+            .pixels()
+            .all(|p| p[0].abs_diff(p[1]) < 6 && p[1].abs_diff(p[2]) < 6)
+    );
+    let record = std::fs::read_to_string(folder.join(".picasaoriginals/.picasa.ini")).unwrap();
+    assert!(record.starts_with("[foto_02.jpg]\r\nfilters=bw=1;unsharp2=1,0.600000;\r\nmoddate="));
+    assert!(
+        record.contains("width=200\r\nheight=150\r\ntextactive=0\r\n"),
+        "{record}"
+    );
+    let id = fx.read(|view| view.selected[0]);
+    assert!(fx.read(|view| view.library.photo(id).original.is_some()));
+    assert!(fx.read(|view| view.library.info(id).edits.is_identity()));
+
+    // Undo Save: the original is back and the edits are unsaved again.
+    fx.update(|view, window, cx| view.revert_targets(true, window, cx));
+    assert_eq!(std::fs::read(folder.join("foto_02.jpg")).unwrap(), before);
+    assert!(!folder.join(".picasaoriginals").exists());
+    assert_eq!(
+        fx.section("Varis", "foto_02.jpg"),
+        "filters=bw=1;unsharp2=1,0.600000;\r\n"
+    );
+    assert!(fx.read(|view| view.library.photo(id).original.is_none()));
+
+    // Revert: nothing is left of the edits.
+    fx.update(|view, window, cx| view.revert_targets(false, window, cx));
+    assert_eq!(fx.section("Varis", "foto_02.jpg"), "");
+    assert_eq!(std::fs::read(folder.join("foto_02.jpg")).unwrap(), before);
+    assert_eq!(
+        fx.section("Varis", "foto_03.jpg"),
+        "filters=bw=1;unsharp2=1,0.600000;\r\n"
+    );
 }

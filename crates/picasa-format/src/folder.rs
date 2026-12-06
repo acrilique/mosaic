@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::filters::{self, Filter};
 use crate::ini::{IniDocument, Section};
 use crate::rect::Rect64;
+use crate::text::{self, TextBlock};
 
 /// File names Picasa has used, newest first.
 pub const INI_NAMES: [&str; 2] = [".picasa.ini", "Picasa.ini"];
@@ -44,6 +45,14 @@ pub struct FolderMeta {
     /// not understand, is reachable (and preserved) through it.
     pub doc: IniDocument,
     pub path: Option<PathBuf>,
+}
+
+/// The crop a filter list asks for: its last one that is switched on.
+fn in_force(list: &[Filter]) -> Option<Rect64> {
+    list.iter()
+        .rev()
+        .filter(|f| f.enabled())
+        .find_map(Filter::crop)
 }
 
 impl FolderMeta {
@@ -164,8 +173,42 @@ impl FolderMeta {
         );
     }
 
+    /// Also keeps the `crop=` key in step: Picasa writes the crop in force
+    /// (the last one in the list) there as well.
+    pub fn set_filters(&mut self, file_name: &str, list: &[Filter]) {
+        let had_crop = self
+            .image(file_name)
+            .is_some_and(|image| in_force(&image.filters()).is_some());
+        let value = filters::format(list);
+        self.set_key(file_name, "filters", (!list.is_empty()).then_some(&*value));
+        let crop = in_force(list);
+        // The key is only taken away along with a crop that was in the
+        // list: some files have their crop nowhere but in the key, and the
+        // old pixel `crop` filter has its own form of it.
+        if crop.is_some() || (had_crop && !list.iter().any(|f| f.name == "crop")) {
+            let value = crop.map(|rect| rect.to_string());
+            self.set_key(file_name, "crop", value.as_deref());
+        }
+    }
+
+    /// The edits taken back with Undo, which Redo applies again.
+    pub fn set_redo(&mut self, file_name: &str, list: &[Filter]) {
+        let value = filters::format(list);
+        self.set_key(file_name, "redo", (!list.is_empty()).then_some(&*value));
+    }
+
+    pub fn set_text(&mut self, file_name: &str, blocks: &[TextBlock]) {
+        if blocks.is_empty() {
+            self.set_key(file_name, "text", None);
+            self.set_key(file_name, "textactive", None);
+        } else {
+            self.set_key(file_name, "text", Some(&text::format(blocks)));
+            self.set_key(file_name, "textactive", Some("1"));
+        }
+    }
+
     /// An image left with no keys loses its section, as in files Picasa writes.
-    fn set_key(&mut self, file_name: &str, key: &str, value: Option<&str>) {
+    pub fn set_key(&mut self, file_name: &str, key: &str, value: Option<&str>) {
         // Reuse the section Picasa already has, even if its case differs.
         let name = match self.image(file_name) {
             Some(image) => image.file_name().to_owned(),
@@ -248,6 +291,23 @@ impl<'a> ImageMeta<'a> {
 
     pub fn filters(&self) -> Vec<Filter> {
         self.section.get("filters").map_or_default(filters::parse)
+    }
+
+    pub fn redo(&self) -> Vec<Filter> {
+        self.section.get("redo").map_or_default(filters::parse)
+    }
+
+    /// The captions drawn on the picture; empty when they are switched off
+    /// or stored in a form this crate does not read.
+    #[must_use]
+    pub fn text(&self) -> Vec<TextBlock> {
+        if self.section.get("textactive") != Some("1") {
+            return Vec::new();
+        }
+        self.section
+            .get("text")
+            .and_then(text::parse)
+            .unwrap_or_default()
     }
 
     /// Face regions, from `faces=rect64(..),contactid;rect64(..),contactid`.

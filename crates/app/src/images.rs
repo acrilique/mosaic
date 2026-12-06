@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{AppContext as _, Context, RenderImage, Window};
-use image::{DynamicImage, Frame, ImageResult};
-use mosaic_library::{Edits, Photo, ThumbCache, render};
+use image::{DynamicImage, Frame};
+use mosaic_library::{Edits, Photo, ThumbCache, Working};
 
 use crate::ui::MosaicApp;
 
@@ -19,8 +19,8 @@ const MAX_READY: usize = 600;
 /// Requests waiting for a worker; older ones are forgotten and asked again
 /// if they scroll back into view.
 const MAX_QUEUED: usize = 300;
-/// Longest edge of the full-size view's picture.
-const FULL_PIXELS: u32 = 2560;
+/// Longest edge of the picture the full-size view shows and edits.
+pub const WORKING_PIXELS: u32 = 2048;
 
 #[derive(Clone)]
 pub enum Thumb {
@@ -172,15 +172,9 @@ impl ThumbStore {
     }
 }
 
-pub fn load_full(path: &Path, edits: &Edits) -> ImageResult<(Arc<RenderImage>, (u32, u32))> {
-    let img = render::render(path, edits)?;
-    let pixels = (img.width(), img.height());
-    let img = if img.width().max(img.height()) > FULL_PIXELS {
-        img.thumbnail(FULL_PIXELS, FULL_PIXELS)
-    } else {
-        img
-    };
-    Ok((to_render_image(img), pixels))
+/// The picture with its edits, ready to draw.
+pub fn render_working(working: &Working, edits: &Edits) -> Arc<RenderImage> {
+    to_render_image(working.render(edits))
 }
 
 fn to_render_image(img: DynamicImage) -> Arc<RenderImage> {

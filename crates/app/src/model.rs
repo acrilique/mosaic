@@ -74,6 +74,8 @@ pub struct PhotoInfo {
     pub albums: Vec<String>,
     pub caption: Option<String>,
     pub edits: Edits,
+    /// Edits taken back with Undo, the last one first in line for Redo.
+    pub redo: Vec<picasa_format::Filter>,
     /// What Picasa called each recorded edit, with whether we render it.
     pub edit_names: Vec<(String, bool)>,
     lower_name: String,
@@ -238,6 +240,26 @@ impl Library {
         self.infos[id.folder] = folder_infos(folder, &self.names);
         self.rebuild();
         Ok(())
+    }
+
+    /// For after the photos of a folder or its ini were rewritten on disk
+    /// (Save and Revert): reads both again.
+    pub fn refresh_folder(&mut self, index: usize) -> io::Result<()> {
+        let folder = &mut self.folders[index];
+        let loaded = FolderMeta::load(&folder.path);
+        for photo in &mut folder.photos {
+            if let Ok(meta) = std::fs::metadata(&photo.path) {
+                photo.modified = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                photo.size = meta.len();
+            }
+            photo.original = mosaic_library::save::original_of(&folder.path, &photo.file_name);
+        }
+        if let Ok(meta) = &loaded {
+            folder.meta.clone_from(meta);
+        }
+        self.infos[index] = folder_infos(folder, &self.names);
+        self.rebuild();
+        loaded.map(|_| ())
     }
 
     fn passes(&self, id: PhotoId, title_matches: bool, query: &str) -> bool {
@@ -477,10 +499,10 @@ fn folder_infos(folder: &Folder, names: &HashMap<String, String>) -> Vec<PhotoIn
                 // An edit we have no name for is shown as Picasa stored it.
                 let name = i18n::lookup(&format!("edit.{}", filter.name))
                     .unwrap_or_else(|| filter.name.clone());
-                edit_names.push((name, matches!(filter.name.as_str(), "crop64" | "crop")));
+                edit_names.push((name, mosaic_library::render::draws(&filter.name)));
             }
             if image.has_text() {
-                edit_names.push((t!("edit.text").into_owned(), false));
+                edit_names.push((t!("edit.text").into_owned(), !image.text().is_empty()));
             }
             // A face whose contact has no name anywhere is left out, like the
             // ones Picasa detected but nobody named.
@@ -504,6 +526,7 @@ fn folder_infos(folder: &Folder, names: &HashMap<String, String>) -> Vec<PhotoIn
                     .collect(),
                 caption: image.caption().filter(|c| !c.is_empty()).map(str::to_owned),
                 edits: Edits::from_meta(image),
+                redo: image.redo(),
                 edit_names,
                 lower_name,
             }

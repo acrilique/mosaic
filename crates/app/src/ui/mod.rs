@@ -9,7 +9,9 @@
 #![expect(clippy::unreadable_literal, reason = "colours read best as RRGGBB")]
 
 mod bottom;
+mod edit;
 mod library;
+mod panel;
 #[cfg(test)]
 mod tests;
 mod viewer;
@@ -44,7 +46,10 @@ actions!(
         OpenSelected,
         ToggleStar,
         RotateClockwise,
-        RotateCounterClockwise
+        RotateCounterClockwise,
+        Undo,
+        Redo,
+        Save
     ]
 );
 
@@ -90,6 +95,25 @@ struct Viewer {
     failed: bool,
     /// Held so that dropping or replacing it abandons the load.
     task: Option<Task<()>>,
+    /// The photo as it is on disk, shrunk to screen size; every change to
+    /// the edits is drawn from it.
+    working: Option<Arc<mosaic_library::Working>>,
+    render_task: Option<Task<()>>,
+    tab: edit::Tab,
+    tool: Option<edit::Tool>,
+    /// A tuning edit being dragged: shown, but not yet in the ini.
+    pending: Option<picasa_format::Filter>,
+    /// The tuning edit made during this visit to the tab, and the length
+    /// of the edit list with it at the end.
+    session: Option<(&'static str, usize)>,
+    /// The colour picked as neutral during this visit.
+    neutral: Option<[u8; 3]>,
+    /// The effect buttons' pictures, and what they were drawn for.
+    previews: Vec<Arc<RenderImage>>,
+    previews_for: Option<(PhotoId, String)>,
+    previews_task: Option<Task<()>>,
+    /// Where the picture was last drawn in the window.
+    bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
 }
 
 /// Remembers what was at the top of the thumbnail view, so it can be put
@@ -114,6 +138,14 @@ pub struct MosaicApp {
     thumb_size: f32,
     slider: Entity<SliderState>,
     search: Entity<InputState>,
+    /// The edit panel's sliders, in the order of [`edit::Knob::ALL`].
+    knobs: Vec<Entity<SliderState>>,
+    /// The Text tool's input.
+    caption: Entity<InputState>,
+    /// What Copy All Effects took.
+    copied: Vec<picasa_format::Filter>,
+    /// Photos are being saved or reverted.
+    busy: bool,
 
     /// Bumped whenever `library.collections` changes.
     generation: u64,
@@ -152,7 +184,7 @@ pub struct Config {
 
 pub fn run(config: Config) {
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             init(cx);
@@ -202,6 +234,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-8", ToggleStar, Some("Mosaic")),
         KeyBinding::new("ctrl-right", RotateClockwise, Some("Mosaic")),
         KeyBinding::new("ctrl-left", RotateCounterClockwise, Some("Mosaic")),
+        KeyBinding::new("ctrl-z", Undo, Some("Mosaic")),
+        KeyBinding::new("ctrl-y", Redo, Some("Mosaic")),
+        KeyBinding::new("ctrl-s", Save, Some("Mosaic")),
     ]);
 }
 
@@ -215,7 +250,21 @@ impl MosaicApp {
                 .step(4.)
                 .default_value(THUMB_DEFAULT)
         });
-        let subscriptions = vec![
+        let caption = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("text.placeholder")));
+        let knobs: Vec<Entity<SliderState>> = edit::Knob::ALL
+            .iter()
+            .map(|knob| {
+                let (min, max) = knob.range();
+                cx.new(|_| {
+                    SliderState::new()
+                        .min(min)
+                        .max(max)
+                        .step((max - min) / 200.)
+                        .default_value(min.max(0.))
+                })
+            })
+            .collect();
+        let mut subscriptions = vec![
             cx.subscribe(&search, |view, search, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     let query = search.read(cx).value().to_string();
@@ -227,7 +276,34 @@ impl MosaicApp {
                 view.thumb_size = value.end();
                 cx.notify();
             }),
+            cx.subscribe_in(
+                &caption,
+                window,
+                |view, caption, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let text = caption.read(cx).value().to_string();
+                        view.change_tool(window, cx, |tool| {
+                            if let edit::Tool::Text { block, .. } = tool {
+                                block.text = text;
+                            }
+                        });
+                    }
+                },
+            ),
         ];
+        for (knob, state) in edit::Knob::ALL.into_iter().zip(&knobs) {
+            subscriptions.push(cx.subscribe_in(
+                state,
+                window,
+                move |view, _, event: &SliderEvent, window, cx| {
+                    let (value, released) = match event {
+                        SliderEvent::Change(value) => (value.end(), false),
+                        SliderEvent::Release(value) => (value.end(), true),
+                    };
+                    view.on_knob(knob, value, released, window, cx);
+                },
+            ));
+        }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
 
@@ -243,6 +319,10 @@ impl MosaicApp {
             thumb_size: THUMB_DEFAULT,
             slider,
             search,
+            knobs,
+            caption,
+            copied: Vec::new(),
+            busy: false,
             generation: 0,
             layout: (0, 0, u64::MAX),
             rows: Vec::new(),
@@ -517,9 +597,7 @@ impl MosaicApp {
         self.change_photos(&targets, cx, move |meta, name, rotation| {
             meta.set_rotation(name, (rotation + quarter_turns) % 4);
         });
-        if self.viewer.is_some() {
-            self.load_viewer_image(window, cx);
-        }
+        self.refresh_picture(window, cx);
     }
 
     fn change_photos(
@@ -528,7 +606,8 @@ impl MosaicApp {
         cx: &mut Context<Self>,
         change: impl Fn(&mut picasa_format::FolderMeta, &str, u8),
     ) {
-        if targets.is_empty() {
+        // A save in progress writes the same ini when it ends.
+        if targets.is_empty() || self.busy {
             return;
         }
         self.library_will_change();
@@ -549,15 +628,8 @@ impl MosaicApp {
 
     fn open_viewer(&mut self, key: Key, id: PhotoId, window: &mut Window, cx: &mut Context<Self>) {
         self.close_viewer(window, cx);
-        self.viewer = Some(Viewer {
-            key,
-            id,
-            image: None,
-            pixels: None,
-            meta: Metadata::default(),
-            failed: false,
-            task: None,
-        });
+        self.viewer = Some(Viewer::new(key, id));
+        self.end_session(window, cx);
         self.selected = vec![id];
         self.load_viewer_image(window, cx);
         cx.notify();
@@ -565,9 +637,10 @@ impl MosaicApp {
 
     fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(viewer) = self.viewer.take() {
-            if let Some(image) = viewer.image {
+            for image in viewer.image.into_iter().chain(viewer.previews) {
                 cx.drop_image(image, Some(window));
             }
+            self.focus.focus(window, cx);
             cx.notify();
         }
     }
@@ -578,14 +651,14 @@ impl MosaicApp {
         };
         let id = viewer.id;
         let path = self.library.photo(id).path.clone();
-        let edits = self.library.info(id).edits.clone();
         viewer.failed = false;
         // Replacing the task abandons a load that is still running.
         viewer.task = Some(cx.spawn_in(window, async move |view, cx| {
             let loaded = cx
                 .background_spawn(async move {
                     let meta = mosaic_library::metadata::read(&path).unwrap_or_default();
-                    (images::load_full(&path, &edits), meta)
+                    let working = mosaic_library::Working::load(&path, images::WORKING_PIXELS);
+                    (working, meta)
                 })
                 .await;
             view.update_in(cx, |view, window, cx| {
@@ -598,11 +671,9 @@ impl MosaicApp {
                 let (loaded, meta) = loaded;
                 viewer.meta = meta;
                 match loaded {
-                    Ok((image, pixels)) => {
-                        if let Some(old) = viewer.image.replace(image) {
-                            cx.drop_image(old, Some(window));
-                        }
-                        viewer.pixels = Some(pixels);
+                    Ok(working) => {
+                        viewer.working = Some(Arc::new(working));
+                        view.refresh_picture(window, cx);
                     }
                     Err(_) => viewer.failed = true,
                 }
@@ -643,12 +714,15 @@ impl MosaicApp {
         };
         viewer.id = id;
         viewer.pixels = None;
+        viewer.working = None;
+        viewer.tool = None;
         viewer.meta = Metadata::default();
         // Until it is decoded the thumbnail stands in, not the previous photo.
         if let Some(old) = viewer.image.take() {
             cx.drop_image(old, Some(window));
         }
         self.selected = vec![id];
+        self.end_session(window, cx);
         self.load_viewer_image(window, cx);
         cx.notify();
     }
@@ -671,7 +745,17 @@ impl Render for MosaicApp {
             .bg(color(CHROME))
             .text_color(color(TEXT))
             .text_size(px(13.))
-            .on_action(cx.listener(|view, _: &Back, window, cx| view.close_viewer(window, cx)))
+            .on_action(cx.listener(|view, _: &Back, window, cx| {
+                // Escape leaves a tool before it leaves the picture.
+                if view.viewer.as_ref().is_some_and(|v| v.tool.is_some()) {
+                    view.cancel_tool(window, cx);
+                } else {
+                    view.close_viewer(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|view, _: &Undo, window, cx| view.undo(window, cx)))
+            .on_action(cx.listener(|view, _: &Redo, window, cx| view.redo(window, cx)))
+            .on_action(cx.listener(|view, _: &Save, window, cx| view.save_targets(window, cx)))
             .on_action(cx.listener(|view, _: &Previous, window, cx| {
                 view.step_viewer(false, window, cx);
             }))

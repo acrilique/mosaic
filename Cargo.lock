@@ -4407,9 +4407,12 @@ name = "mosaic-library"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "fontdb 0.24.0",
  "image",
  "kamadak-exif",
  "picasa-format",
+ "tiny-skia",
+ "ttf-parser",
 ]
 
 [[package]]

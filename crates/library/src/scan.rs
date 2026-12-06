@@ -54,6 +54,9 @@ pub fn scan(root: &Path) -> Vec<Folder> {
 }
 
 fn walk(dir: &Path, out: &mut Vec<Folder>) {
+    // Before anything is read: a save cut short may have left the folder
+    // without the photo, or with edits listed that are already in it.
+    let _ = crate::save::recover(dir);
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };

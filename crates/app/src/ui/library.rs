@@ -20,84 +20,184 @@ use crate::model::{Kind, format_date};
 
 const SIDEBAR_ROW: f32 = 24.;
 
+fn menu_button(id: &'static str, label: SharedString) -> Button {
+    Button::new(id).ghost().small().label(label)
+}
+
+/// A menu entry that runs `run` on the window's view.
+fn menu_item(
+    view: &Entity<MosaicApp>,
+    label: SharedString,
+    run: fn(&mut MosaicApp, &mut Window, &mut Context<MosaicApp>),
+) -> PopupMenuItem {
+    let view = view.clone();
+    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+        view.update(cx, |view, cx| run(view, window, cx));
+    })
+}
+
 impl MosaicApp {
     pub(super) fn render_menu_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
-        let item =
-            move |label: SharedString,
-                  run: fn(&mut MosaicApp, &mut Window, &mut Context<MosaicApp>)| {
-                let view = view.clone();
-                PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                    view.update(cx, |view, cx| run(view, window, cx));
-                })
-            };
         let has_targets = !self.targets().is_empty();
         let in_viewer = self.viewer.is_some();
-        let menu =
-            |id: &'static str, label: SharedString| Button::new(id).ghost().small().label(label);
-
         h_flex()
             .h(px(MENU_HEIGHT))
             .px_1()
             .flex_shrink_0()
-            .child(menu("menu-file", tr!("menu.file")).dropdown_menu({
-                let item = item.clone();
+            .child(self.file_menu(&view))
+            .child(self.edit_menu(&view))
+            .child(menu_button("menu-view", tr!("menu.view")).dropdown_menu({
+                let view = view.clone();
                 move |menu: PopupMenu, _, _| {
-                    menu.item(item(tr!("menu.add_folder"), |_, window, cx| {
-                        MosaicApp::add_folder(window, cx);
-                    }))
-                    .separator()
-                    .item(item(tr!("menu.exit"), |_, _, cx| cx.quit()))
-                }
-            }))
-            .child(menu("menu-view", tr!("menu.view")).dropdown_menu({
-                let item = item.clone();
-                move |menu: PopupMenu, _, _| {
-                    menu.item(item(tr!("menu.small_thumbnails"), |view, window, cx| {
-                        view.set_thumb_size(THUMB_MIN + 24., window, cx);
-                    }))
-                    .item(item(tr!("menu.normal_thumbnails"), |view, window, cx| {
-                        view.set_thumb_size(THUMB_DEFAULT, window, cx);
-                    }))
-                    .item(item(tr!("menu.large_thumbnails"), |view, window, cx| {
-                        view.set_thumb_size(THUMB_MAX, window, cx);
-                    }))
+                    menu.item(menu_item(
+                        &view,
+                        tr!("menu.small_thumbnails"),
+                        |view, window, cx| view.set_thumb_size(THUMB_MIN + 24., window, cx),
+                    ))
+                    .item(menu_item(
+                        &view,
+                        tr!("menu.normal_thumbnails"),
+                        |view, window, cx| view.set_thumb_size(THUMB_DEFAULT, window, cx),
+                    ))
+                    .item(menu_item(
+                        &view,
+                        tr!("menu.large_thumbnails"),
+                        |view, window, cx| view.set_thumb_size(THUMB_MAX, window, cx),
+                    ))
                     .separator()
                     .item(
-                        item(tr!("menu.library_view"), |view, window, cx| {
-                            view.close_viewer(window, cx);
-                        })
-                        .disabled(!in_viewer),
+                        menu_item(&view, tr!("menu.library_view"), MosaicApp::close_viewer)
+                            .disabled(!in_viewer),
                     )
                 }
             }))
-            .child(menu("menu-folder", tr!("menu.folder")).dropdown_menu({
-                let item = item.clone();
-                move |menu: PopupMenu, _, _| {
-                    menu.item(item(tr!("menu.refresh"), |view, _, cx| view.reload(cx)))
-                }
+            .child(
+                menu_button("menu-folder", tr!("menu.folder")).dropdown_menu({
+                    let view = view.clone();
+                    move |menu: PopupMenu, _, _| {
+                        menu.item(menu_item(&view, tr!("menu.refresh"), |view, _, cx| {
+                            view.reload(cx);
+                        }))
+                    }
+                }),
+            )
+            .child(Self::picture_menu(&view, has_targets))
+    }
+
+    fn file_menu(&self, view: &Entity<Self>) -> impl IntoElement + use<> {
+        let targets = self.targets();
+        let unsaved = self.has_unsaved(&targets) && !self.busy;
+        let revertable = self.has_edits_or_original(&targets) && !self.busy;
+        let saved = self.has_original(&targets) && !self.busy;
+        let view = view.clone();
+        menu_button("menu-file", tr!("menu.file")).dropdown_menu(move |menu: PopupMenu, _, _| {
+            menu.item(menu_item(&view, tr!("menu.add_folder"), |_, window, cx| {
+                MosaicApp::add_folder(window, cx);
             }))
-            .child(menu("menu-picture", tr!("menu.picture")).dropdown_menu({
-                move |menu: PopupMenu, _, _| {
-                    menu.item(
-                        item(tr!("menu.toggle_star"), |view, _, cx| view.toggle_star(cx))
-                            .disabled(!has_targets),
-                    )
-                    .separator()
-                    .item(
-                        item(tr!("menu.rotate_cw"), |view, window, cx| {
-                            view.rotate(1, window, cx);
-                        })
-                        .disabled(!has_targets),
-                    )
-                    .item(
-                        item(tr!("menu.rotate_ccw"), |view, window, cx| {
-                            view.rotate(3, window, cx);
-                        })
-                        .disabled(!has_targets),
-                    )
-                }
-            }))
+            .separator()
+            .item(menu_item(&view, tr!("menu.save"), MosaicApp::save_targets).disabled(!unsaved))
+            .item(
+                menu_item(&view, tr!("menu.revert"), |view, window, cx| {
+                    view.revert_targets(false, window, cx);
+                })
+                .disabled(!revertable),
+            )
+            .item(
+                menu_item(&view, tr!("menu.undo_save"), |view, window, cx| {
+                    view.revert_targets(true, window, cx);
+                })
+                .disabled(!saved),
+            )
+            .separator()
+            .item(menu_item(&view, tr!("menu.exit"), |_, _, cx| cx.quit()))
+        })
+    }
+
+    fn edit_menu(&self, view: &Entity<Self>) -> impl IntoElement + use<> {
+        let has_targets = !self.targets().is_empty();
+        let can_paste = has_targets && !self.copied.is_empty();
+        let (undo, redo) = (self.undo_name(), self.redo_name());
+        let view = view.clone();
+        menu_button("menu-edit", tr!("menu.edit")).dropdown_menu(move |menu: PopupMenu, _, _| {
+            let named = |key: &str, plain: &str, name: &Option<String>| match name {
+                Some(name) => SharedString::from(t!(key, edit = name)),
+                None => SharedString::from(t!(plain)),
+            };
+            menu.item(
+                menu_item(
+                    &view,
+                    named("panel.undo_edit", "panel.undo", &undo),
+                    MosaicApp::undo,
+                )
+                .disabled(undo.is_none()),
+            )
+            .item(
+                menu_item(
+                    &view,
+                    named("panel.redo_edit", "panel.redo", &redo),
+                    MosaicApp::redo,
+                )
+                .disabled(redo.is_none()),
+            )
+            .separator()
+            .item(
+                menu_item(&view, tr!("menu.copy_effects"), |view, _, cx| {
+                    view.copy_effects(cx);
+                })
+                .disabled(!has_targets),
+            )
+            .item(
+                menu_item(&view, tr!("menu.paste_effects"), MosaicApp::paste_effects)
+                    .disabled(!can_paste),
+            )
+        })
+    }
+
+    fn picture_menu(view: &Entity<Self>, has_targets: bool) -> impl IntoElement + use<> {
+        let view = view.clone();
+        menu_button("menu-picture", tr!("menu.picture")).dropdown_menu(
+            move |menu: PopupMenu, window, cx| {
+                let batch = view.clone();
+                menu.submenu(tr!("menu.batch_edit"), window, cx, move |mut menu, _, _| {
+                    // The edits that need no settings, as in Picasa.
+                    for name in ["enhance", "unsharp2", "bw", "sepia", "warm", "grain2"] {
+                        let view = batch.clone();
+                        let label = SharedString::from(super::edit::edit_name(name));
+                        menu = menu.item(
+                            PopupMenuItem::new(label)
+                                .on_click(move |_, window, cx| {
+                                    view.update(cx, |view, cx| {
+                                        view.batch_edit(name, window, cx);
+                                    });
+                                })
+                                .disabled(!has_targets),
+                        );
+                    }
+                    menu
+                })
+                .separator()
+                .item(
+                    menu_item(&view, tr!("menu.toggle_star"), |view, _, cx| {
+                        view.toggle_star(cx);
+                    })
+                    .disabled(!has_targets),
+                )
+                .separator()
+                .item(
+                    menu_item(&view, tr!("menu.rotate_cw"), |view, window, cx| {
+                        view.rotate(1, window, cx);
+                    })
+                    .disabled(!has_targets),
+                )
+                .item(
+                    menu_item(&view, tr!("menu.rotate_ccw"), |view, window, cx| {
+                        view.rotate(3, window, cx);
+                    })
+                    .disabled(!has_targets),
+                )
+            },
+        )
     }
 
     fn set_thumb_size(&mut self, size: f32, window: &mut Window, cx: &mut Context<Self>) {

@@ -3,8 +3,9 @@ use gpui_kit::component::{Disableable as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, FontWeight, ImageSource, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, div, img, px,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    TestSupportExt as _, Window, canvas, div, img, px,
 };
 
 use super::library::fit;
@@ -27,9 +28,6 @@ impl MosaicApp {
             return div().into_any_element();
         };
         let id = viewer.id;
-        let image = viewer.image.clone();
-        let failed = viewer.failed;
-        let pixels = viewer.pixels;
         // A JPEG's caption is inside the file; other formats keep it in the ini.
         let caption = self
             .library
@@ -48,36 +46,28 @@ impl MosaicApp {
             + TRAY_HEIGHT;
         let room_height = (f32::from(viewport.height) - bars - 2. * PICTURE_MARGIN).max(50.);
 
-        let picture = match (image, pixels) {
-            (Some(image), Some((w, h))) => {
-                let (w, h) = (w as f32, h as f32);
-                let (w, h) = fit(w, h, room_width.min(w), room_height.min(h));
-                img(ImageSource::Render(image))
-                    .w(px(w))
-                    .h(px(h))
-                    .object_fit(ObjectFit::Fill)
-                    .into_any_element()
-            }
-            _ if failed => v_flex()
-                .items_center()
-                .gap_2()
-                .child(Icon::new(IconName::CircleX))
-                .child(tr!("viewer.failed"))
-                .into_any_element(),
-            // The thumbnail, enlarged, until the real thing is decoded.
-            _ => self.thumb_element(id, room_width, room_height, window, cx),
-        };
+        let picture = self.render_picture(room_width, room_height, window, cx);
 
         h_flex()
             .flex_1()
             .min_h_0()
             .items_stretch()
-            .child(self.render_details(id, cx))
+            .child(self.render_edit_panel(id, cx))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .bg(color(VIEWER))
+                    // On the whole area, so a drag may leave the picture.
+                    .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, window, cx| {
+                        if event.pressed_button == Some(MouseButton::Left) {
+                            view.picture_move(event.position, window, cx);
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|view, _: &MouseUpEvent, _, cx| view.picture_up(cx)),
+                    )
                     .child(self.render_filmstrip(window, cx))
                     .child(
                         div()
@@ -105,7 +95,66 @@ impl MosaicApp {
             .into_any_element()
     }
 
-    fn render_details(&mut self, id: PhotoId, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The picture at the size that fits, with what the tool in use draws
+    /// over it.
+    fn render_picture(
+        &mut self,
+        room_width: f32,
+        room_height: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(viewer) = &self.viewer else {
+            return div().into_any_element();
+        };
+        let (id, failed, pixels) = (viewer.id, viewer.failed, viewer.pixels);
+        let image = viewer.image.clone();
+        match (image, pixels) {
+            (Some(image), Some((w, h))) => {
+                let (w, h) = (w as f32, h as f32);
+                let (w, h) = fit(w, h, room_width.min(w), room_height.min(h));
+                let bounds = viewer.bounds.clone();
+                div()
+                    .id("picture")
+                    .relative()
+                    .w(px(w))
+                    .h(px(h))
+                    .child(
+                        img(ImageSource::Render(image))
+                            .w(px(w))
+                            .h(px(h))
+                            .object_fit(ObjectFit::Fill),
+                    )
+                    // Remembers where the picture is, to place clicks on it.
+                    .child(
+                        canvas(move |at, _, _| bounds.set(at), |_, (), _, _| {})
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                    )
+                    .children(self.picture_overlays(w, h))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, event: &MouseDownEvent, window, cx| {
+                            view.picture_down(event.position, window, cx);
+                        }),
+                    )
+                    .test_support()
+                    .into_any_element()
+            }
+            _ if failed => v_flex()
+                .items_center()
+                .gap_2()
+                .child(Icon::new(IconName::CircleX))
+                .child(tr!("viewer.failed"))
+                .into_any_element(),
+            // The thumbnail, enlarged, until the real thing is decoded.
+            _ => self.thumb_element(id, room_width, room_height, window, cx),
+        }
+    }
+
+    pub(super) fn render_details(&mut self, id: PhotoId) -> impl IntoElement {
         let photo = self.library.photo(id);
         let info = self.library.info(id);
         let pixels = self.viewer.as_ref().and_then(|v| v.pixels);
@@ -136,21 +185,7 @@ impl MosaicApp {
         let saved = photo.original.is_some();
 
         v_flex()
-            .w(px(SIDEBAR_WIDTH))
-            .flex_shrink_0()
-            .p_2()
             .gap_1()
-            .bg(color(PANEL))
-            .border_r_1()
-            .border_color(color(BORDER))
-            .child(
-                Button::new("back")
-                    .icon(IconName::ArrowLeft)
-                    .label(tr!("viewer.back"))
-                    .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
-                        view.close_viewer(window, cx);
-                    })),
-            )
             .child(
                 div()
                     .mt_3()

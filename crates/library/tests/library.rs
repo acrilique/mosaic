@@ -73,8 +73,8 @@ fn edits_are_read_and_applied() {
 
     let edits = Edits::from_meta(&meta.image("a.png").unwrap());
     assert_eq!(edits.rotation, 1);
-    assert!(edits.crop.is_some());
-    assert_eq!(edits.unsupported, ["enhance"]);
+    assert!(edits.crop().is_some());
+    assert_eq!(edits.unsupported, Vec::<String>::new());
 
     let photo = folder
         .photos
@@ -83,7 +83,9 @@ fn edits_are_read_and_applied() {
         .unwrap();
     let img = render::render(&photo.path, &edits).unwrap();
     assert_eq!(img.dimensions(), (20, 20));
-    assert!(img.to_rgb8().pixels().all(|p| *p == BLUE));
+    // I'm Feeling Lucky has nothing to stretch in a flat colour, but
+    // Picasa's integer arithmetic still costs it one level.
+    assert!(img.to_rgb8().pixels().all(|p| p.0 == [0, 0, 254]));
 
     assert!(meta.image("B.PNG").is_none());
     let plain = folder
@@ -144,4 +146,85 @@ fn thumbnails_are_cached_and_keyed_by_edits() {
         ..photo.clone()
     };
     assert!(cache.get(&fake, &plain).is_err());
+}
+
+#[test]
+fn the_last_crop_counts_and_effects_follow_the_list() {
+    let tmp = TempDir::new("chain");
+    let path = tmp.0.join("p.png");
+    write_test_image(&path);
+    // Cropped to the left half, greyed, then cropped again to the right
+    // half: Picasa keeps both crops in the list and uses only the last.
+    let meta = picasa_format::FolderMeta::parse(
+        b"[p.png]\r\nfilters=crop64=1,7fffffff;bw=1;crop64=1,80000000ffffffff;\r\n",
+    );
+    let edits = Edits::from_meta(&meta.image("p.png").unwrap());
+    assert_eq!(edits.output_size(40, 20), (20, 20));
+    let img = render::render(&path, &edits).unwrap().to_rgb8();
+    assert_eq!(img.dimensions(), (20, 20));
+    // Pure blue is this dark a grey.
+    assert!(img.pixels().all(|p| p.0 == [27, 27, 27]));
+
+    let whole = render::render(&path, &edits.uncropped()).unwrap();
+    assert_eq!(whole.dimensions(), (40, 20));
+}
+
+#[test]
+fn save_keeps_the_original_and_revert_brings_it_back() {
+    use mosaic_library::save;
+
+    let tmp = TempDir::new("save");
+    let path = tmp.0.join("p.png");
+    write_test_image(&path);
+    let before = std::fs::read(&path).unwrap();
+    let ini = "[p.png]\r\nstar=yes\r\nrotate=rotate(1)\r\nfilters=crop64=1,80000000ffffffff;\r\ncrop=rect64(80000000ffffffff)\r\nredo=bw=1;\r\n";
+    std::fs::write(tmp.0.join(".picasa.ini"), ini).unwrap();
+
+    assert!(save::save(&tmp.0, "p.png").unwrap());
+    let saved = image::open(&path).unwrap();
+    assert_eq!(saved.dimensions(), (20, 20));
+    assert!(saved.to_rgb8().pixels().all(|p| *p == BLUE));
+    let kept = tmp.0.join(".picasaoriginals");
+    assert_eq!(std::fs::read(kept.join("p.png")).unwrap(), before);
+    assert_eq!(
+        std::fs::read_to_string(tmp.0.join(".picasa.ini")).unwrap(),
+        "[p.png]\r\nstar=yes\r\n"
+    );
+    let record = std::fs::read_to_string(kept.join(".picasa.ini")).unwrap();
+    assert!(record.starts_with(
+        "[p.png]\r\nfilters=crop64=1,80000000ffffffff;\r\ncrop=rect64(80000000ffffffff)\r\nrotate=rotate(1)\r\nmoddate="
+    ));
+    // Nothing is left to save, so a second Save does not touch the file.
+    assert!(!save::save(&tmp.0, "p.png").unwrap());
+
+    save::revert(&tmp.0, "p.png", true).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(!kept.exists());
+    assert_eq!(
+        std::fs::read_to_string(tmp.0.join(".picasa.ini")).unwrap(),
+        "[p.png]\r\nstar=yes\r\nfilters=crop64=1,80000000ffffffff;\r\ncrop=rect64(80000000ffffffff)\r\nrotate=rotate(1)\r\n"
+    );
+    save::revert(&tmp.0, "p.png", false).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(tmp.0.join(".picasa.ini")).unwrap(),
+        "[p.png]\r\nstar=yes\r\n"
+    );
+}
+
+#[test]
+fn a_photo_with_edits_that_cannot_be_drawn_is_not_saved() {
+    let tmp = TempDir::new("unsaved");
+    let path = tmp.0.join("p.png");
+    write_test_image(&path);
+    let before = std::fs::read(&path).unwrap();
+    let ini = "[p.png]\r\nfilters=bw=1;autolight=1;\r\n";
+    std::fs::write(tmp.0.join(".picasa.ini"), ini).unwrap();
+
+    assert!(mosaic_library::save::save(&tmp.0, "p.png").is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(
+        std::fs::read_to_string(tmp.0.join(".picasa.ini")).unwrap(),
+        ini
+    );
+    assert!(!tmp.0.join(".picasaoriginals").exists());
 }

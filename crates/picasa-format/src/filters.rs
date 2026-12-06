@@ -16,6 +16,43 @@ pub struct Filter {
 }
 
 impl Filter {
+    /// A filter with no settings, such as `sepia=1`.
+    #[must_use]
+    pub fn flag(name: &str) -> Self {
+        Filter {
+            name: name.to_owned(),
+            args: vec!["1".to_owned()],
+        }
+    }
+
+    /// An enabled filter with the given settings after the leading `1`.
+    #[must_use]
+    pub fn with_args(name: &str, args: impl IntoIterator<Item = String>) -> Self {
+        let mut filter = Filter::flag(name);
+        filter.args.extend(args);
+        filter
+    }
+
+    #[must_use]
+    pub fn crop64(rect: Rect64) -> Self {
+        Filter::with_args("crop64", [rect.to_hex()])
+    }
+
+    /// Picasa keeps switched-off filters in the list with a leading `0`.
+    #[must_use]
+    pub fn enabled(&self) -> bool {
+        self.args.first().is_none_or(|flag| flag != "0")
+    }
+
+    /// A colour argument, `[red, green, blue]`. Picasa writes eight hex
+    /// digits, but only the low six are the colour.
+    #[must_use]
+    pub fn arg_color(&self, index: usize) -> Option<[u8; 3]> {
+        let value = u32::from_str_radix(self.args.get(index)?, 16).ok()?;
+        let [_, red, green, blue] = value.to_be_bytes();
+        Some([red, green, blue])
+    }
+
     #[must_use]
     pub fn arg_f32(&self, index: usize) -> Option<f32> {
         self.args.get(index)?.parse().ok()
@@ -65,6 +102,23 @@ impl Filter {
             _ => return None,
         })
     }
+}
+
+/// A number the way Picasa writes them: six decimals.
+#[must_use]
+pub fn number(value: f32) -> String {
+    let text = format!("{value:.6}");
+    if text == "-0.000000" {
+        text[1..].to_owned()
+    } else {
+        text
+    }
+}
+
+/// A colour the way Picasa writes them in filters: `00rrggbb`.
+#[must_use]
+pub fn color([red, green, blue]: [u8; 3]) -> String {
+    format!("00{red:02x}{green:02x}{blue:02x}")
 }
 
 #[must_use]

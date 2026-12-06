@@ -13,8 +13,9 @@ use crate::render::{self, Edits};
 use crate::scan::Photo;
 
 /// Bumped whenever rendering changes in a way that should discard old thumbnails.
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 const JPEG_QUALITY: u8 = 85;
+const WORKING_FACTOR: u32 = 4;
 
 #[derive(Debug, Clone)]
 pub struct ThumbCache {
@@ -57,7 +58,11 @@ impl ThumbCache {
         if path.exists() {
             return Ok(path);
         }
-        let img = render::render(&photo.path, edits)?;
+        // Effects are worked out on a picture a few times the thumbnail's
+        // size: far quicker than on the whole photo, and still fine enough
+        // that sharpening and grain look as they do full size.
+        let working = render::Working::load(&photo.path, self.size * WORKING_FACTOR)?;
+        let img = working.render(edits);
         let thumb = img.thumbnail(self.size, self.size).into_rgb8();
 
         let parent = path.parent().unwrap_or(&self.dir);
