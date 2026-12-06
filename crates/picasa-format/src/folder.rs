@@ -17,6 +17,36 @@ pub const ORIGINALS_DIRS: [&str; 2] = [".picasaoriginals", "Originals"];
 pub const UNKNOWN_CONTACT: &str = "ffffffffffffffff";
 
 const ALBUM_PREFIX: &str = ".album:";
+const CONTACTS: &str = "Contacts2";
+
+fn face_entry(rect: &str, contact_id: &str) -> String {
+    format!("{rect},{contact_id}")
+}
+
+fn parse_face(entry: &str) -> Option<Face> {
+    let (rect, contact_id) = entry.rsplit_once(',')?;
+    Some(Face {
+        rect: Rect64::parse(rect)?,
+        contact_id: contact_id.to_owned(),
+    })
+}
+
+/// A name as it can stand in a `[Contacts2]` line, whose fields end at a
+/// semicolon and which is one line.
+#[must_use]
+pub fn contact_name(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .map(|c| {
+            if matches!(c, ';' | '\r' | '\n') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 
 fn is_image_section(name: &str) -> bool {
     !(name.starts_with(ALBUM_PREFIX)
@@ -150,7 +180,7 @@ impl FolderMeta {
     pub fn contacts(&self) -> BTreeMap<String, String> {
         // Only `[Contacts2]` holds names (`id=Name;;`). The older
         // `[Contacts]` section maps ids to an online account and has none.
-        let Some(section) = self.doc.section("Contacts2") else {
+        let Some(section) = self.doc.section(CONTACTS) else {
             return BTreeMap::new();
         };
         section
@@ -263,6 +293,177 @@ impl FolderMeta {
             }
         }
         self.doc.put_section(record.renamed(file_name));
+    }
+
+    /// Adds a face to the end of the photo's list.
+    pub fn add_face(&mut self, file_name: &str, face: &Face) {
+        let mut entries = self.face_entries(file_name);
+        // A list may end in a separator, which the new entry then follows.
+        if entries.last().is_some_and(String::is_empty) {
+            entries.pop();
+        }
+        entries.push(face_entry(&face.rect.to_string(), &face.contact_id));
+        self.set_face_entries(file_name, &entries);
+    }
+
+    /// Puts `new` in the place of the entry that reads as `old`. A rectangle
+    /// that stays the same keeps the text Picasa wrote for it.
+    pub fn replace_face(&mut self, file_name: &str, old: &Face, new: &Face) -> bool {
+        let mut entries = self.face_entries(file_name);
+        let Some(at) = entries
+            .iter()
+            .position(|e| parse_face(e).as_ref() == Some(old))
+        else {
+            return false;
+        };
+        let written = entries[at].rsplit_once(',').map_or("", |(rect, _)| rect);
+        entries[at] = if new.rect == old.rect {
+            face_entry(written, &new.contact_id)
+        } else {
+            face_entry(&new.rect.to_string(), &new.contact_id)
+        };
+        self.set_face_entries(file_name, &entries);
+        true
+    }
+
+    pub fn remove_face(&mut self, file_name: &str, face: &Face) -> bool {
+        let mut entries = self.face_entries(file_name);
+        let Some(at) = entries
+            .iter()
+            .position(|e| parse_face(e).as_ref() == Some(face))
+        else {
+            return false;
+        };
+        entries.remove(at);
+        self.set_face_entries(file_name, &entries);
+        true
+    }
+
+    /// Takes the name off a face, which stays in the list as Picasa has a
+    /// face nobody named, under [`UNKNOWN_CONTACT`]: the rectangle may be
+    /// one Picasa found, which nothing here could find again.
+    pub fn unname_face(&mut self, file_name: &str, face: &Face) -> bool {
+        if face.contact_id == UNKNOWN_CONTACT {
+            return false;
+        }
+        let unnamed = Face {
+            rect: face.rect,
+            contact_id: UNKNOWN_CONTACT.to_owned(),
+        };
+        self.replace_face(file_name, face, &unnamed)
+    }
+
+    /// The entries of `faces=` as written, including any this crate cannot
+    /// read, so that changing one leaves the others as they are.
+    fn face_entries(&self, file_name: &str) -> Vec<String> {
+        self.image(file_name)
+            .and_then(|image| image.section.get("faces"))
+            .map_or_default(|value| value.split(';').map(str::to_owned).collect())
+    }
+
+    fn set_face_entries(&mut self, file_name: &str, entries: &[String]) {
+        let value = entries.join(";");
+        let any = entries.iter().any(|entry| !entry.is_empty());
+        self.set_key(file_name, "faces", any.then_some(&*value));
+    }
+
+    /// Whether a face of a photo here belongs to this contact.
+    #[must_use]
+    pub fn uses_contact(&self, id: &str) -> bool {
+        self.images()
+            .any(|image| image.faces().iter().any(|face| face.contact_id == id))
+    }
+
+    /// Whether this folder says anything of the contact: a face, or a name.
+    #[must_use]
+    pub fn mentions_contact(&self, id: &str) -> bool {
+        self.uses_contact(id)
+            || self
+                .doc
+                .section(CONTACTS)
+                .is_some_and(|section| section.get(id).is_some())
+    }
+
+    /// Writes the contact's name as Picasa does, `id=Name;;`, keeping what
+    /// a line already there has after the name.
+    pub fn set_contact(&mut self, id: &str, name: &str) {
+        let name = contact_name(name);
+        let section = self.doc.section_or_insert(CONTACTS);
+        let rest = section
+            .get(id)
+            .and_then(|value| value.split_once(';'))
+            .map_or(";", |(_, rest)| rest);
+        section.set(id, &format!("{name};{rest}"));
+    }
+
+    /// Takes the contact's name out, unless a face here still needs it.
+    pub fn forget_contact(&mut self, id: &str) -> bool {
+        if self.uses_contact(id) {
+            return false;
+        }
+        let Some(section) = self.doc.section_mut(CONTACTS) else {
+            return false;
+        };
+        let removed = section.remove(id);
+        if section.is_empty() {
+            self.doc.remove_section(CONTACTS);
+        }
+        removed
+    }
+
+    /// Gives a person, known here under any of `ids`, another name.
+    pub fn rename_contacts(&mut self, ids: &[String], name: &str) -> bool {
+        let mut changed = false;
+        for id in ids {
+            if self.mentions_contact(id) {
+                self.set_contact(id, name);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Makes every face of the contacts `from` one of `into`, whose name is
+    /// written here if a face came to it.
+    pub fn merge_contacts(&mut self, from: &[String], into: &str, name: &str) -> bool {
+        let mut changed = false;
+        for (file_name, face) in self.faces_of(from) {
+            let merged = Face {
+                rect: face.rect,
+                contact_id: into.to_owned(),
+            };
+            changed |= self.replace_face(&file_name, &face, &merged);
+        }
+        for id in from.iter().filter(|id| *id != into) {
+            changed |= self.forget_contact(id);
+        }
+        if self.uses_contact(into) {
+            self.set_contact(into, name);
+        }
+        changed
+    }
+
+    /// Takes a person out of this folder: the faces lose their name but
+    /// stay, and the name loses its line.
+    pub fn remove_contacts(&mut self, ids: &[String]) -> bool {
+        let mut changed = false;
+        for (file_name, face) in self.faces_of(ids) {
+            changed |= self.unname_face(&file_name, &face);
+        }
+        for id in ids {
+            changed |= self.forget_contact(id);
+        }
+        changed
+    }
+
+    fn faces_of(&self, ids: &[String]) -> Vec<(String, Face)> {
+        self.images()
+            .flat_map(|image| {
+                let faces = image.faces().into_iter();
+                faces.map(move |face| (image.file_name().to_owned(), face))
+            })
+            .filter(|(_, face)| ids.contains(&face.contact_id))
+            .collect()
     }
 
     pub fn set_starred(&mut self, file_name: &str, starred: bool) {
@@ -421,16 +622,7 @@ impl<'a> ImageMeta<'a> {
         let Some(value) = self.section.get("faces") else {
             return Vec::new();
         };
-        value
-            .split(';')
-            .filter_map(|part| {
-                let (rect, contact_id) = part.rsplit_once(',')?;
-                Some(Face {
-                    rect: Rect64::parse(rect)?,
-                    contact_id: contact_id.to_owned(),
-                })
-            })
-            .collect()
+        value.split(';').filter_map(parse_face).collect()
     }
 
     #[must_use]

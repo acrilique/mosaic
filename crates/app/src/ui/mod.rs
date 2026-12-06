@@ -20,6 +20,9 @@ mod organise;
 #[cfg(test)]
 mod organise_tests;
 mod panel;
+mod people;
+#[cfg(test)]
+mod people_tests;
 mod print;
 mod show;
 #[cfg(test)]
@@ -177,6 +180,8 @@ struct Viewer {
     sharp: bool,
     /// Where the part of the window the picture is in was last drawn.
     room: Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// The photo's faces, as the People panel lists them.
+    faces: Vec<people::FaceRow>,
 }
 
 /// Remembers what was at the top of the thumbnail view, so it can be put
@@ -202,6 +207,7 @@ pub struct MosaicApp {
     picasa_dirs: Vec<PathBuf>,
     pub(crate) library: Library,
     albums: AlbumStore,
+    people: state::PeopleStore,
     settings: Settings,
     /// Nothing can be shown yet: there is no index and the first scan runs.
     loading: bool,
@@ -223,6 +229,8 @@ pub struct MosaicApp {
     /// The caption under the picture in the viewer.
     photo_caption: Entity<InputState>,
     new_tag: Entity<InputState>,
+    /// The name of a face drawn by hand, in the People panel.
+    new_face: Entity<InputState>,
     /// The edit panel's sliders, in the order of [`edit::Knob::ALL`].
     knobs: Vec<Entity<SliderState>>,
     /// The Text tool's input.
@@ -294,7 +302,7 @@ pub struct Config {
     pub roots: Vec<Root>,
     /// Where `roots` is saved; `None` when they came from the command line.
     pub roots_file: Option<PathBuf>,
-    /// Where the settings and the album list are kept.
+    /// Where the settings and the lists of albums and people are kept.
     pub state_dir: Option<PathBuf>,
     /// For the thumbnails and the index.
     pub cache_dir: PathBuf,
@@ -405,7 +413,9 @@ impl MosaicApp {
         let new_tag = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("tags.add")));
         let date_slider = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.005));
         let (knobs, knob_subscriptions) = Self::knobs(window, cx);
+        let (new_face, face_named) = Self::new_face_field(window, cx);
         let mut subscriptions = vec![
+            face_named,
             cx.subscribe(&search, |view, search, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     let query = search.read(cx).value().to_string();
@@ -439,6 +449,7 @@ impl MosaicApp {
             picasa_dirs: config.picasa_dirs,
             library: Library::default(),
             albums: AlbumStore::load(state_file("albums.ini")),
+            people: state::PeopleStore::load(state_file("people.ini")),
             settings,
             loading: false,
             watch: config.watch,
@@ -457,6 +468,7 @@ impl MosaicApp {
             date_slider,
             photo_caption,
             new_tag,
+            new_face,
             knobs,
             caption,
             copied: Vec::new(),
@@ -665,6 +677,7 @@ impl MosaicApp {
                 view.library = Library::new(ours, central);
                 view.library.set_roots(view.shown_roots());
                 view.library.set_albums(view.albums.albums());
+                view.library.set_people(view.people.names());
                 view.library.set_view(view.settings.view);
                 view.loading = view.library.folders.is_empty();
                 view.show_first_folder();
@@ -1248,8 +1261,9 @@ impl MosaicApp {
     fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_caption(window, cx);
         self.end_show(window, cx);
-        if let Some(viewer) = self.viewer.take() {
-            for image in viewer.image.into_iter().chain(viewer.previews) {
+        if let Some(mut viewer) = self.viewer.take() {
+            let faces = viewer.take_faces();
+            for image in viewer.image.into_iter().chain(viewer.previews).chain(faces) {
                 cx.drop_image(image, Some(window));
             }
             self.focus.focus(window, cx);
@@ -1329,6 +1343,10 @@ impl MosaicApp {
             return;
         };
         viewer.id = id;
+        // Cut from the photo being left.
+        for face in viewer.take_faces() {
+            cx.drop_image(face, Some(window));
+        }
         let pixels = viewer.pixels.take();
         viewer.working = None;
         viewer.tool = None;
@@ -1429,7 +1447,9 @@ impl Render for MosaicApp {
             .on_action(cx.listener(|view, _: &Unhide, window, cx| {
                 view.set_hidden(false, window, cx);
             }))
-            .on_action(cx.listener(|view, _: &ToggleTags, _, cx| view.toggle_tags_panel(cx)))
+            .on_action(cx.listener(|view, _: &ToggleTags, window, cx| {
+                view.toggle_tags_panel(window, cx);
+            }))
             .on_action(cx.listener(|view, _: &SelectAll, _, cx| view.select_all(cx)))
             .on_action(cx.listener(|view, _: &RotateClockwise, window, cx| {
                 view.rotate(1, window, cx);

@@ -1,4 +1,5 @@
 pub mod export;
+pub mod faces;
 pub mod files;
 pub mod index;
 pub mod metadata;

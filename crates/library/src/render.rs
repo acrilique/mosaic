@@ -342,13 +342,19 @@ pub(crate) fn decode_oriented(bytes: &[u8]) -> ImageResult<(Option<ImageFormat>,
 }
 
 pub fn load_oriented(path: &Path) -> ImageResult<DynamicImage> {
+    Ok(load_upright(path)?.0)
+}
+
+/// The picture upright, and the EXIF orientation (1 to 8) that said how
+/// to turn what the file stores to get it so.
+fn load_upright(path: &Path) -> ImageResult<(DynamicImage, u8)> {
     let reader = ImageReader::new(BufReader::new(std::fs::File::open(path)?));
     // Trust the contents over the extension: mislabelled files are common.
     let mut decoder = reader.with_guessed_format()?.into_decoder()?;
     let orientation = decoder.orientation()?;
     let mut img = DynamicImage::from_decoder(decoder)?;
     img.apply_orientation(orientation);
-    Ok(img)
+    Ok((img, orientation.to_exif()))
 }
 
 pub fn render(path: &Path, edits: &Edits) -> ImageResult<DynamicImage> {
@@ -363,6 +369,9 @@ pub struct Working {
     pub scale: f32,
     /// The size of the photo itself.
     pub full_size: (u32, u32),
+    /// The EXIF orientation (1 to 8) the file had, which `image` no longer
+    /// shows: Picasa's face rectangles are relative to the file as stored.
+    pub orientation: u8,
 }
 
 impl Working {
@@ -376,6 +385,7 @@ impl Working {
                 image: img,
                 scale: 1.0,
                 full_size,
+                orientation: 1,
             };
         }
         let image = img.thumbnail(max_edge, max_edge);
@@ -385,11 +395,16 @@ impl Working {
             image,
             scale,
             full_size,
+            orientation: 1,
         }
     }
 
     pub fn load(path: &Path, max_edge: u32) -> ImageResult<Self> {
-        Ok(Working::new(load_oriented(path)?, max_edge))
+        let (img, orientation) = load_upright(path)?;
+        Ok(Working {
+            orientation,
+            ..Working::new(img, max_edge)
+        })
     }
 
     #[must_use]

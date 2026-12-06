@@ -23,13 +23,13 @@ library previously managed by Picasa.
     cargo run --release -p mosaic                    # remembers folders added with "Add Folder…"
     cargo run --release -p mosaic -- /path/to/photos # just this folder, nothing remembered
 
-Starring, rotating, editing, hiding and albums write to the folder's
-`.picasa.ini`, as Picasa did. Photos themselves are only modified by File >
+Starring, rotating, editing, hiding, albums and the names of people write
+to the folder's `.picasa.ini`, as Picasa did. Photos themselves are only modified by File >
 Save, by a caption or a tag, and by moving, renaming or deleting them.
 Thumbnails, the index and the pages of the last print go to the user cache
 directory (`~/.cache/mosaic` on Linux); which folders are shown, the
-settings and the list of albums to the configuration directory
-(`~/.config/mosaic`).
+settings and the lists of albums and of people to the configuration
+directory (`~/.config/mosaic`).
 
 ## Organising
 
@@ -39,6 +39,21 @@ settings and the list of albums to the configuration directory
   takes them out of it. An album's definition is written, like Picasa's, to
   the ini of every folder holding one of its photos; Mosaic also keeps its
   own list, so that an album still exists when it is empty.
+- People: View > People shows Picasa's People panel. With a photo open it
+  lists the faces the ini has for it, each with a small picture and a field
+  for its name. Typing offers the people there are; Enter, or a click on
+  one of them, names the face. The X beside a face takes its name off: the face stays
+  marked, as a face of nobody that can be named again, and only the X of
+  such a face removes it, after asking. "Add
+  a person manually" lets a box be dragged around a face on the picture,
+  which is then named the same way. View > Show Faces frames the faces on
+  the picture itself, each with its name. In the list on the left, a right
+  click on a person renames them (to the name of somebody else: merges the
+  two, after asking) or removes them, which takes the name off their faces. A name is written, like Picasa's, as
+  the face's rectangle and a contact id in `faces=` and the id's name under
+  `[Contacts2]`, in the ini of each folder with a face of theirs; Mosaic
+  also keeps its own list of people, so that a person is still known when
+  no photo shows them.
 - Captions and tags: the line under an open photo is its caption (Enter
   keeps it), and View > Tags (Ctrl+T) shows the tags of the selection and a
   field to add one. Both are written into the JPEG as IPTC, where Picasa put
@@ -171,7 +186,48 @@ integers where Picasa used integers. What differs, knowingly:
 - Deleting a photo also sends the original Picasa kept for it to the trash;
   Picasa left it in `.picasaoriginals`.
 - Mosaic does not write to Picasa's own database, so an album made here
-  reaches Picasa only through the ini files, when it reads them.
+  reaches Picasa only through the ini files, when it reads them. The same
+  goes for people: Picasa's `contacts.xml` is read, never written. A name
+  given or changed here is kept in Mosaic's own list, which wins over
+  Picasa's where both know a contact, and Picasa's own list still has the
+  old name.
+- Faces are not looked for: the ones shown are those Picasa recorded and
+  those drawn by hand. Nor are people suggested for a face.
+- Where a face's rectangle is on the picture rests on what others found,
+  not on Picasa itself. It is taken to be relative to the photo as the file
+  stores it: turned with the EXIF orientation, then cropped, straightened
+  and turned as the ini says. The EXIF part was measured by others on real
+  JPEGs (picasa2digikam's tests, whose numbers are in the tests here, and
+  ExifTool's `picasa_faces.config`). That `rotate=` and a crop leave the
+  rectangles alone was not seen on a photo, but is what the shapes of the
+  rectangles in the ini files of one real library say: those of turned
+  photos are of faces lying on their side, and those of cropped photos do
+  not follow the crop. A face whose middle the crop leaves out is not
+  framed. Under Straighten the frame follows the face's middle and stays
+  level, which is a guess.
+- A face that loses its name stays in the ini, rectangle untouched, in
+  Picasa's own form for a face of nobody (`ffffffffffffffff`). In Picasa
+  the X beside a face meant "ignore", which it kept in its database only;
+  here it takes the name off, and a second X, after a question, takes the
+  face out of the ini, which is the one thing here that loses a rectangle
+  Picasa found. No other face is written as nobody's: one drawn by hand is
+  only written once it has a name. Faces without a name are framed without
+  a label, count for the filter of photos with faces, and are nobody in
+  the list of people and to the search.
+- A new person gets a random contact id of the form of Picasa's; how
+  Picasa made its own is not known. A person Picasa knew under several ids
+  (it gave out new ones when its database was rebuilt) is one person here,
+  by name, and a new face of theirs takes the id their folder already uses.
+- A person's line under `[Contacts2]` goes from a folder's ini with their
+  last face there. Picasa left such lines behind.
+- There is no dialog for a new person (Picasa's asked for an e-mail
+  address too): a name nobody has makes one. The names offered are listed
+  under the field rather than completed in it. The frames are always there
+  while View > Show Faces is on, not only under the pointer, and not in
+  full screen. Over the thumbnails the panel only says who is in the
+  selected photos. It has the place of the Tags panel, as in Picasa.
+- Naming, renaming and removing people cannot be undone with Ctrl+Z, which
+  is about edits, as in Picasa.
 - Full screen is a menu entry and F11, not Ctrl+Alt held down, and the
   whole window goes full screen for it.
 - While a tool that places something on the picture is in use (Crop,

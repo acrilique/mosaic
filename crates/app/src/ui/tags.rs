@@ -10,14 +10,20 @@ use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
 
 use super::*;
 
 impl MosaicApp {
-    pub(super) fn toggle_tags_panel(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_tags_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.tags_panel = !self.settings.tags_panel;
+        if self.settings.tags_panel && self.settings.people_panel {
+            // The People panel had the place, and its tool with it.
+            self.settings.people_panel = false;
+            self.cancel_face_tool(window, cx);
+        }
         self.save_settings();
         // The thumbnails have more or less room now.
         self.library_will_change();

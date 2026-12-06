@@ -76,6 +76,7 @@ impl MosaicApp {
         let zoomable = self.viewer.as_ref().is_some_and(|v| v.tool.is_none());
         let shown = self.settings.view;
         let tags = self.settings.tags_panel;
+        let (people, faces) = (self.settings.people_panel, self.settings.face_boxes);
         let view = view.clone();
         menu_button("menu-view", tr!("menu.view")).dropdown_menu(
             move |menu: PopupMenu, window, cx| {
@@ -106,10 +107,17 @@ impl MosaicApp {
                     .checked(shown.show_hidden),
                 )
                 .item(
-                    menu_item(&view, tr!("menu.tags"), |view, _, cx| {
-                        view.toggle_tags_panel(cx);
+                    menu_item(&view, tr!("menu.people"), MosaicApp::toggle_people_panel)
+                        .checked(people),
+                )
+                .item(
+                    menu_item(&view, tr!("menu.tags"), MosaicApp::toggle_tags_panel).checked(tags),
+                )
+                .item(
+                    menu_item(&view, tr!("menu.show_faces"), |view, _, cx| {
+                        view.toggle_face_boxes(cx);
                     })
-                    .checked(tags),
+                    .checked(faces),
                 )
                 .separator()
                 .item(
@@ -240,9 +248,12 @@ impl MosaicApp {
         )
     }
 
-    /// What can be done to an album or a folder as a whole; also what a
-    /// right click on it in the list offers.
+    /// What can be done to an album, a person or a folder as a whole; also
+    /// what a right click on it in the list offers.
     fn collection_items(menu: PopupMenu, view: &Entity<Self>, key: Option<&Key>) -> PopupMenu {
+        if let Some(Key::Person(name)) = key {
+            return Self::person_items(menu, view, name);
+        }
         let album = match key {
             Some(Key::Album(token)) => Some(token.clone()),
             _ => None,
@@ -639,12 +650,8 @@ impl MosaicApp {
 
     /// How wide the thumbnails' part of the window is.
     fn lightbox_width(&self, window: &Window) -> f32 {
-        let tags = if self.settings.tags_panel {
-            TAGS_WIDTH
-        } else {
-            0.
-        };
-        f32::from(window.viewport_size().width) - SIDEBAR_WIDTH - SCROLLBAR_WIDTH - tags
+        let panel = self.side_panel_width();
+        f32::from(window.viewport_size().width) - SIDEBAR_WIDTH - SCROLLBAR_WIDTH - panel
     }
 
     pub(super) fn render_library(
@@ -715,6 +722,9 @@ impl MosaicApp {
             .child(self.render_lightbox(cx))
             .when(self.settings.tags_panel, |this| {
                 this.child(self.render_tags_panel(cx))
+            })
+            .when(self.settings.people_panel, |this| {
+                this.child(self.render_people_panel(cx))
             })
     }
 

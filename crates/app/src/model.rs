@@ -7,7 +7,7 @@ use chrono::{DateTime, Datelike, Days, Local, NaiveDate, NaiveDateTime};
 use mosaic_library::scan::{Known, Stamp};
 use mosaic_library::{Edits, Folder, Metadata, Photo};
 use picasa_format::folder::UNKNOWN_CONTACT;
-use picasa_format::{Album, FolderMeta};
+use picasa_format::{Album, Face, FolderMeta};
 use rust_i18n::t;
 
 use crate::i18n;
@@ -133,6 +133,15 @@ pub struct View {
     pub show_hidden: bool,
 }
 
+/// A face of a photo, as the ini has it, with the name of whose it is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaceInfo {
+    pub face: Face,
+    /// `None` for a face nobody has named, or whose contact has no name
+    /// anywhere.
+    pub name: Option<String>,
+}
+
 /// Per-photo facts pulled out of the folder's ini and the photo itself
 /// once, so filtering and drawing never have to search them.
 #[derive(Debug, Clone, Default)]
@@ -140,6 +149,7 @@ pub struct PhotoInfo {
     pub starred: bool,
     pub hidden: bool,
     pub has_faces: bool,
+    pub faces: Vec<FaceInfo>,
     pub people: Vec<String>,
     pub albums: Vec<String>,
     pub caption: Option<String>,
@@ -168,9 +178,15 @@ pub struct Library {
     roots: Vec<PathBuf>,
     /// Picasa's central contact list.
     central: BTreeMap<String, String>,
+    /// The people named or renamed here.
+    own: BTreeMap<String, String>,
     /// Contact id to name: what the folders' ini files say, overridden by
-    /// Picasa's central contact list where that knows the id.
+    /// Picasa's central contact list where that knows the id, and that by
+    /// the app's own list, where a change made here goes first.
     names: HashMap<String, String>,
+    /// Every person there is, by name: those in the photos and those of
+    /// the app's own list.
+    people: Vec<String>,
     infos: Vec<Vec<PhotoInfo>>,
     filter: Filter,
     view: View,
@@ -368,17 +384,9 @@ impl Library {
     /// Replaces everything a scan found, keeping the filter and the view.
     pub fn set_folders(&mut self, mut folders: Vec<Folder>) {
         folders.sort_by(|a, b| a.path.cmp(&b.path));
-        self.names.clear();
-        for meta in folders.iter().filter_map(|f| f.meta.as_ref()) {
-            self.names.extend(meta.contacts());
-        }
-        // The central list is current; a folder's copy can predate a rename.
-        self.names.extend(self.central.clone());
-        self.infos = folders
-            .iter()
-            .map(|f| folder_infos(f, &self.names))
-            .collect();
         self.folders = folders;
+        self.resolve_names();
+        self.read_infos();
         self.revision += 1;
         self.index_paths();
         self.rebuild();
@@ -397,6 +405,29 @@ impl Library {
         self.written.drain().collect()
     }
 
+    /// Works out the name of every contact again. Says whether any changed,
+    /// in which case the photos of every folder may show other people.
+    fn resolve_names(&mut self) -> bool {
+        let mut names = HashMap::new();
+        for meta in self.folders.iter().filter_map(|f| f.meta.as_ref()) {
+            names.extend(meta.contacts());
+        }
+        // The central list is current; a folder's copy can predate a rename.
+        names.extend(self.central.clone());
+        names.extend(self.own.clone());
+        let changed = names != self.names;
+        self.names = names;
+        changed
+    }
+
+    fn read_infos(&mut self) {
+        self.infos = self
+            .folders
+            .iter()
+            .map(|f| folder_infos(f, &self.names))
+            .collect();
+    }
+
     fn index_paths(&mut self) {
         self.by_path = self
             .folders
@@ -413,7 +444,6 @@ impl Library {
             let at = self.folders.binary_search_by(|f| f.path.cmp(&path));
             match (at, folder) {
                 (Ok(index), Some(folder)) => {
-                    self.learn_names(&folder);
                     self.infos[index] = folder_infos(&folder, &self.names);
                     self.folders[index] = folder;
                 }
@@ -422,22 +452,18 @@ impl Library {
                     self.infos.remove(index);
                 }
                 (Err(index), Some(folder)) => {
-                    self.learn_names(&folder);
                     self.infos.insert(index, folder_infos(&folder, &self.names));
                     self.folders.insert(index, folder);
                 }
                 (Err(_), None) => {}
             }
         }
+        if self.resolve_names() {
+            self.read_infos();
+        }
         self.revision += 1;
         self.index_paths();
         self.rebuild();
-    }
-
-    fn learn_names(&mut self, folder: &Folder) {
-        for (id, name) in meta_names(folder) {
-            self.names.entry(id).or_insert(name);
-        }
     }
 
     pub fn set_roots(&mut self, roots: Vec<PathBuf>) {
@@ -447,6 +473,73 @@ impl Library {
     pub fn set_albums(&mut self, albums: Vec<Album>) {
         self.albums = albums;
         self.rebuild();
+    }
+
+    /// Takes the app's own list of people, contact id to name.
+    pub fn set_people(&mut self, own: BTreeMap<String, String>) {
+        self.own = own;
+        if self.resolve_names() {
+            self.read_infos();
+            self.revision += 1;
+        }
+        self.rebuild();
+    }
+
+    /// The names that can be offered for a face.
+    pub fn people(&self) -> &[String] {
+        &self.people
+    }
+
+    /// The person a typed name means, if there is one: capitals aside.
+    pub fn person(&self, typed: &str) -> Option<&str> {
+        let typed = typed.to_lowercase();
+        let found = self.people.iter().find(|name| name.to_lowercase() == typed);
+        found.map(String::as_str)
+    }
+
+    /// Every contact id a person goes by: Picasa gave out a new one
+    /// whenever its database was rebuilt.
+    pub fn contacts_of(&self, name: &str) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .names
+            .iter()
+            .filter(|(_, known)| *known == name)
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    /// The contact id to write for a person's face in a photo of `folder`:
+    /// one that folder already uses for them, else the app's own, else any.
+    pub fn contact_for(&self, name: &str, folder: Option<usize>) -> Option<String> {
+        let ids = self.contacts_of(name);
+        let here = folder
+            .and_then(|index| self.folders[index].meta.as_ref())
+            .and_then(|meta| ids.iter().find(|id| meta.mentions_contact(id)));
+        let own = ids.iter().find(|id| self.own.contains_key(*id));
+        here.or(own).or(ids.first()).cloned()
+    }
+
+    /// Whether anything known uses the id, with a name or without.
+    pub fn knows_contact(&self, id: &str) -> bool {
+        self.names.contains_key(id)
+            || self
+                .folders
+                .iter()
+                .filter_map(|f| f.meta.as_ref())
+                .any(|meta| meta.mentions_contact(id))
+    }
+
+    /// The folders whose ini has a face or a name of one of the contacts.
+    pub fn folders_mentioning(&self, ids: &[String]) -> Vec<usize> {
+        let mentions = |f: &Folder| {
+            let meta = f.meta.as_ref();
+            meta.is_some_and(|meta| ids.iter().any(|id| meta.mentions_contact(id)))
+        };
+        (0..self.folders.len())
+            .filter(|&index| mentions(&self.folders[index]))
+            .collect()
     }
 
     pub fn photo(&self, id: PhotoId) -> &Photo {
@@ -641,10 +734,11 @@ impl Library {
         folder.ini = meta_stamp(folder);
         self.revision += 1;
         self.written.insert(folder.path.clone());
-        for (id, name) in meta_names(folder) {
-            self.names.entry(id).or_insert(name);
+        if self.resolve_names() {
+            self.read_infos();
+        } else {
+            self.infos[index] = folder_infos(&self.folders[index], &self.names);
         }
-        self.infos[index] = folder_infos(folder, &self.names);
         Ok(())
     }
 
@@ -717,6 +811,15 @@ impl Library {
         let query = self.filter.query.trim().to_lowercase();
         let unfiltered = self.filter == Filter::default();
         let mut candidates = self.albums_and_people();
+        let mut people: Vec<String> = candidates
+            .iter()
+            .filter(|c| c.kind == Kind::Person)
+            .map(|c| c.title.clone())
+            .chain(self.own.values().cloned())
+            .collect();
+        people.sort_by_key(|name| (name.to_lowercase(), name.clone()));
+        people.dedup();
+        self.people = people;
         candidates.extend(self.folder_collections());
         self.collections = candidates
             .into_iter()
@@ -1022,10 +1125,6 @@ fn meta_stamp(folder: &Folder) -> Option<Stamp> {
     })
 }
 
-fn meta_names(folder: &Folder) -> BTreeMap<String, String> {
-    folder.meta.as_ref().map_or_default(FolderMeta::contacts)
-}
-
 fn folder_infos(folder: &Folder, names: &HashMap<String, String>) -> Vec<PhotoInfo> {
     // Picasa ran on case-insensitive file systems: match names that way.
     let by_name: HashMap<String, _> = folder.meta.as_ref().map_or_default(|meta| {
@@ -1086,17 +1185,23 @@ fn read_record(
     }
     // A face whose contact has no name anywhere is left out, like the
     // ones Picasa detected but nobody named.
-    for face in &faces {
-        if face.contact_id != UNKNOWN_CONTACT
-            && let Some(name) = names.get(&face.contact_id)
+    for face in faces {
+        let name = names
+            .get(&face.contact_id)
+            .filter(|_| face.contact_id != UNKNOWN_CONTACT);
+        if let Some(name) = name
             && !info.people.contains(name)
         {
             info.people.push(name.clone());
         }
+        info.faces.push(FaceInfo {
+            name: name.cloned(),
+            face,
+        });
     }
     info.starred = image.starred();
     info.hidden = image.hidden();
-    info.has_faces = !faces.is_empty();
+    info.has_faces = !info.faces.is_empty();
     info.albums = image
         .album_tokens()
         .into_iter()

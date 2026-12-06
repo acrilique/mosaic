@@ -340,7 +340,8 @@ impl MosaicApp {
     fn tool_buttons(&mut self, cx: &mut Context<Self>) -> Div {
         let tool = self.viewer.as_ref().and_then(|v| v.tool.as_ref());
         let can_apply = !matches!(tool, Some(Tool::Crop { rect: None, .. }));
-        let picking = matches!(tool, Some(Tool::PickNeutral));
+        // Neither is applied: one ends with a click, the other with a name.
+        let picking = matches!(tool, Some(Tool::PickNeutral | Tool::Face { .. }));
         let has_text = matches!(tool, Some(Tool::Text { .. }))
             && self
                 .viewer
@@ -424,6 +425,10 @@ impl MosaicApp {
             Tool::PickNeutral => panel
                 .child(heading(tr!("tuning.neutral")))
                 .child(hint(tr!("tuning.neutral_hint")))
+                .into_any_element(),
+            Tool::Face { .. } => panel
+                .child(heading(tr!("people.add_manually")))
+                .child(hint(tr!("people.draw_hint")))
                 .into_any_element(),
         }
     }

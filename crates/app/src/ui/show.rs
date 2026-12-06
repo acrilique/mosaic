@@ -291,11 +291,11 @@ impl MosaicApp {
         cx.notify();
     }
 
-    pub(super) fn drag_up(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn drag_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(viewer) = &mut self.viewer {
             viewer.pan_from = None;
         }
-        self.picture_up(cx);
+        self.picture_up(window, cx);
     }
 
     /// The part of the window the picture is in, which takes the wheel and
@@ -659,7 +659,7 @@ impl MosaicApp {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|view, _: &MouseUpEvent, _, cx| view.drag_up(cx)),
+                cx.listener(|view, _: &MouseUpEvent, window, cx| view.drag_up(window, cx)),
             )
             .child(self.render_room(window, cx))
             .when(controls, |this| this.child(self.render_show_controls(cx)))

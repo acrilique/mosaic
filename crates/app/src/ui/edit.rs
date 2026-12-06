@@ -305,6 +305,12 @@ pub(super) enum Tool {
         point: (f32, f32),
     },
     PickNeutral,
+    /// Picasa's "Add a person manually": a box around a face.
+    Face {
+        rect: Option<[f32; 4]>,
+        /// The corner the box is being stretched from.
+        anchor: Option<(f32, f32)>,
+    },
 }
 
 /// Where a point of the stored picture is once the picture is turned.
@@ -407,6 +413,7 @@ impl Viewer {
             full_task: None,
             sharp: false,
             room: Rc::new(Cell::new(Bounds::default())),
+            faces: Vec::new(),
         }
     }
 
@@ -497,7 +504,7 @@ impl MosaicApp {
                 };
                 edits.filters.push(effect.build(*values, *colour, point));
             }
-            Some(Tool::PickNeutral) | None => {}
+            Some(Tool::PickNeutral | Tool::Face { .. }) | None => {}
         }
         Some(edits)
     }
@@ -1203,6 +1210,11 @@ impl MosaicApp {
                     redo.clear();
                 });
             }
+            // A face is named, in the People panel, not applied.
+            Some(face @ Tool::Face { .. }) => {
+                viewer.tool = Some(face);
+                return;
+            }
             Some(Tool::Crop { rect: None, .. } | Tool::PickNeutral) | None => {}
         }
         self.focus.focus(window, cx);
@@ -1306,6 +1318,7 @@ impl MosaicApp {
                 });
             }
             Tool::Text { block, grab, .. } => *grab = Some((at.0 - block.x, at.1 - block.y)),
+            Tool::Face { anchor, .. } => *anchor = Some((at.0.clamp(0., 1.), at.1.clamp(0., 1.))),
             Tool::Effect { effect, point, .. } if effect.has_point() => {
                 *point = (at.0.clamp(0., 1.), at.1.clamp(0., 1.));
                 self.refresh_picture(window, cx);
@@ -1362,12 +1375,30 @@ impl MosaicApp {
                 block.y = (at.1 - grab.1).clamp(-0.5, 1.);
                 self.refresh_picture(window, cx);
             }
+            Tool::Face {
+                rect,
+                anchor: Some(anchor),
+            } => {
+                *rect = Some(stretch(*anchor, at, None));
+                cx.notify();
+            }
             _ => {}
         }
     }
 
-    pub(super) fn picture_up(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn picture_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.viewer.as_mut().and_then(|v| v.tool.as_mut()) {
+            Some(Tool::Face { rect, anchor }) => {
+                let dragged = anchor.take().is_some();
+                let small = people::SMALLEST_FACE;
+                if rect.is_some_and(|[l, t, r, b]| r - l < small || b - t < small) {
+                    *rect = None;
+                }
+                if dragged && rect.is_some() {
+                    self.face_drawn(window, cx);
+                }
+                cx.notify();
+            }
             Some(Tool::Crop { rect, drag, .. }) => {
                 *drag = None;
                 // A click without a drag leaves no rectangle to speak of.

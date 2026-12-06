@@ -13,6 +13,30 @@
 //! last time Picasa wrote them, so this file is the authority after a rename.
 
 use std::collections::BTreeMap;
+use std::hash::{BuildHasher, Hasher};
+
+use crate::folder::UNKNOWN_CONTACT;
+
+/// A contact id nobody has: 64 bits in lowercase hexadecimal without
+/// leading zeros, as Picasa printed its own. How Picasa chose them is not
+/// known; these are random.
+pub fn new_id(taken: impl Fn(&str) -> bool) -> String {
+    // The standard library seeds each `RandomState` from the system's
+    // randomness, which spares a dependency for the few ids ever made.
+    let random = std::iter::repeat_with(|| {
+        let mut hasher = std::hash::RandomState::new().build_hasher();
+        hasher.write_u32(std::process::id());
+        hasher.finish()
+    });
+    first_free(random, taken)
+}
+
+fn first_free(candidates: impl Iterator<Item = u64>, taken: impl Fn(&str) -> bool) -> String {
+    candidates
+        .map(|number| format!("{number:x}"))
+        .find(|id| id != "0" && id != UNKNOWN_CONTACT && !taken(id))
+        .unwrap_or_default()
+}
 
 #[must_use]
 pub fn parse(xml: &str) -> BTreeMap<String, String> {
@@ -81,6 +105,23 @@ fn unescape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_ids_look_like_picasas_and_collide_with_nothing() {
+        let candidates = [0, u64::MAX, 0xaa11, 0x0505_fe59_cabd_a947, 7];
+        let id = first_free(candidates.into_iter(), |id| id == "aa11");
+        assert_eq!(id, "505fe59cabda947");
+
+        let first = new_id(|_| false);
+        assert!(!first.is_empty() && first.len() <= 16, "{first}");
+        assert!(
+            first
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+        assert!(!first.starts_with('0'));
+        assert_ne!(first, new_id(|id| id == first));
+    }
 
     #[test]
     fn parses_names_and_entities() {

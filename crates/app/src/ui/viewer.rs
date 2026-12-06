@@ -60,11 +60,7 @@ impl MosaicApp {
                 margin: 0.,
             };
         }
-        let tags = if self.settings.tags_panel {
-            TAGS_WIDTH
-        } else {
-            0.
-        };
+        let tags = self.side_panel_width();
         let bars = MENU_HEIGHT
             + TOOLBAR_HEIGHT
             + STRIP_HEIGHT
@@ -88,6 +84,7 @@ impl MosaicApp {
             return div().into_any_element();
         };
         let id = viewer.id;
+        self.sync_faces(window, cx);
         let room_width = self.picture_room(window).inside().0;
         let room = self.render_room(window, cx);
 
@@ -109,7 +106,9 @@ impl MosaicApp {
                     }))
                     .on_mouse_up(
                         MouseButton::Left,
-                        cx.listener(|view, _: &MouseUpEvent, _, cx| view.drag_up(cx)),
+                        cx.listener(|view, _: &MouseUpEvent, window, cx| {
+                            view.drag_up(window, cx);
+                        }),
                     )
                     .child(self.render_filmstrip(window, cx))
                     .child(room)
@@ -130,6 +129,9 @@ impl MosaicApp {
             )
             .when(self.settings.tags_panel, |this| {
                 this.child(self.render_tags_panel(cx))
+            })
+            .when(self.settings.people_panel, |this| {
+                this.child(self.render_people_panel(cx))
             })
             .into_any_element()
     }
@@ -175,6 +177,7 @@ impl MosaicApp {
                             .size_full(),
                     )
                     .children(self.picture_overlays(w, h))
+                    .children(self.face_overlays(w, h))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|view, event: &MouseDownEvent, window, cx| {

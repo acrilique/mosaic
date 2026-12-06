@@ -117,8 +117,33 @@ impl MosaicApp {
             .tooltip(tr!("menu.tags"))
             .when(self.settings.tags_panel, ButtonVariants::primary)
             .selected(self.settings.tags_panel)
+            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                view.toggle_tags_panel(window, cx);
+            }))
+    }
+
+    fn people_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        Button::new("people")
+            .large()
+            .icon(Glyph::Users)
+            .tooltip(tr!("menu.people"))
+            .when(self.settings.people_panel, ButtonVariants::primary)
+            .selected(self.settings.people_panel)
+            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                view.toggle_people_panel(window, cx);
+            }))
+    }
+
+    /// Whether the faces of the open photo are framed on it.
+    fn face_boxes_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        Button::new("face-boxes")
+            .large()
+            .icon(Glyph::ScanFace)
+            .tooltip(tr!("menu.show_faces"))
+            .when(self.settings.face_boxes, ButtonVariants::primary)
+            .selected(self.settings.face_boxes)
             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                view.toggle_tags_panel(cx);
+                view.toggle_face_boxes(cx);
             }))
     }
 
@@ -318,6 +343,10 @@ impl MosaicApp {
             .child(self.export_button(none, cx))
             .child(self.print_button(none, cx))
             .child(div().flex_1())
+            .when(self.viewer.is_some(), |this| {
+                this.child(self.face_boxes_button(cx))
+            })
+            .child(self.people_button(cx))
             .child(self.tags_button(cx))
             .children(self.size_controls(window, cx))
     }

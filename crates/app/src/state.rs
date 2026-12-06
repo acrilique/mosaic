@@ -1,6 +1,7 @@
 //! What the app remembers between runs, besides the index: which folders
-//! it shows, how the library is laid out, and the albums.
+//! it shows, how the library is laid out, the albums and the people.
 
+use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -179,6 +180,10 @@ const LAYOUTS: [(Layout, &str); 7] = [
 pub struct Settings {
     pub view: View,
     pub tags_panel: bool,
+    /// Picasa's People panel, which has the place of the Tags panel.
+    pub people_panel: bool,
+    /// Whether the faces of the open photo are framed on it.
+    pub face_boxes: bool,
     /// How long the slideshow stays on each photo.
     pub slideshow_seconds: u8,
     pub export: ExportSettings,
@@ -193,6 +198,8 @@ impl Default for Settings {
         Settings {
             view: View::default(),
             tags_panel: false,
+            people_panel: false,
+            face_boxes: true,
             slideshow_seconds: 3,
             export: ExportSettings::default(),
             print: PrintSettings::default(),
@@ -228,6 +235,8 @@ impl Settings {
                 show_hidden: on("hidden"),
             },
             tags_panel: on("tags"),
+            people_panel: on("people") && !on("tags"),
+            face_boxes: get("faces").map_or(defaults.face_boxes, |faces| faces == "yes"),
             slideshow_seconds: doc
                 .section(SLIDESHOW)
                 .and_then(|section| section.get("seconds")?.parse().ok())
@@ -294,6 +303,8 @@ impl Settings {
         section.set("photo_sort", self.view.photo_sort.id());
         section.set("hidden", yes_no(self.view.show_hidden));
         section.set("tags", yes_no(self.tags_panel));
+        section.set("people", yes_no(self.people_panel));
+        section.set("faces", yes_no(self.face_boxes));
         doc.section_or_insert(SLIDESHOW)
             .set("seconds", &self.slideshow_seconds.to_string());
 
@@ -398,6 +409,56 @@ impl AlbumStore {
     }
 }
 
+/// The people named or renamed here, each id with its name as a folder's
+/// ini has them. The folders only know the people in their own photos,
+/// and Picasa's contact list is not written to, so this is where a person
+/// is whatever becomes of the photos, and where a name given here is kept
+/// when a folder cannot be written to.
+#[derive(Debug, Default)]
+pub struct PeopleStore {
+    file: Option<PathBuf>,
+    meta: FolderMeta,
+}
+
+impl PeopleStore {
+    pub fn load(file: Option<PathBuf>) -> Self {
+        let bytes = file.as_ref().and_then(|file| std::fs::read(file).ok());
+        PeopleStore {
+            file,
+            meta: FolderMeta::parse(&bytes.unwrap_or_default()),
+        }
+    }
+
+    /// Contact id to name.
+    pub fn names(&self) -> BTreeMap<String, String> {
+        self.meta.contacts()
+    }
+
+    pub fn set(&mut self, ids: &[String], name: &str) -> io::Result<()> {
+        for id in ids {
+            self.meta.set_contact(id, name);
+        }
+        self.save()
+    }
+
+    pub fn remove(&mut self, ids: &[String]) -> io::Result<()> {
+        for id in ids {
+            self.meta.forget_contact(id);
+        }
+        self.save()
+    }
+
+    fn save(&self) -> io::Result<()> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        write_whole(file, &self.meta.doc.to_bytes())
+    }
+}
+
 /// An album id in the form of Picasa's: 32 hexadecimal digits.
 pub fn new_token() -> String {
     let random = || {
@@ -485,6 +546,8 @@ mod tests {
                 show_hidden: true,
             },
             tags_panel: true,
+            people_panel: false,
+            face_boxes: false,
             slideshow_seconds: 7,
             export: ExportSettings {
                 location: Some(PathBuf::from("/media/usb stick/Per enviar")),
@@ -520,6 +583,21 @@ mod tests {
         assert_eq!(saved, std::slice::from_ref(&album));
         store.remove(&album.token).unwrap();
         assert_eq!(AlbumStore::load(Some(file)).albums(), []);
+
+        let file = dir.join("people.ini");
+        let mut people = PeopleStore::load(Some(file.clone()));
+        let ids = ["8e62398ebda8c1a5".to_owned(), "505fe59cabad947".to_owned()];
+        people.set(&ids, "Maria Simó").unwrap();
+        people.set(&ids[1..], "Glòria").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "[Contacts2]\n8e62398ebda8c1a5=Maria Simó;;\n505fe59cabad947=Glòria;;\n"
+        );
+        let saved = PeopleStore::load(Some(file.clone())).names();
+        assert_eq!(saved[&ids[0]], "Maria Simó");
+        assert_eq!(saved[&ids[1]], "Glòria");
+        people.remove(&ids).unwrap();
+        assert!(PeopleStore::load(Some(file)).names().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -4,12 +4,10 @@ use image::RgbImage;
 /// just enough that no empty corner shows, so the size stays the same.
 /// `amount` is the stored value, -1 to 1, a fifth of a radian at the ends;
 /// positive turns the contents anticlockwise.
+/// The turn [`straighten`] makes: the sine and cosine of its angle, and how
+/// much smaller than the picture the part of it that is kept is.
 #[must_use]
-pub fn straighten(img: &RgbImage, amount: f32) -> RgbImage {
-    let (width, height) = (img.width(), img.height());
-    if amount == 0.0 || width == 0 || height == 0 {
-        return img.clone();
-    }
+pub fn straighten_turn(width: u32, height: u32, amount: f32) -> (f64, f64, f64) {
     let angle = f64::from(amount) * 0.2;
     let (sin, cos) = angle.sin_cos();
     let (half_width, half_height) = (f64::from(width) / 2.0, f64::from(height) / 2.0);
@@ -20,6 +18,17 @@ pub fn straighten(img: &RgbImage, amount: f32) -> RgbImage {
         let y = corner.0 * sin + corner.1 * cos;
         scale = scale.min(half_width / x.abs()).min(half_height / y.abs());
     }
+    (sin, cos, scale)
+}
+
+#[must_use]
+pub fn straighten(img: &RgbImage, amount: f32) -> RgbImage {
+    let (width, height) = (img.width(), img.height());
+    if amount == 0.0 || width == 0 || height == 0 {
+        return img.clone();
+    }
+    let (sin, cos, scale) = straighten_turn(width, height, amount);
+    let (half_width, half_height) = (f64::from(width) / 2.0, f64::from(height) / 2.0);
     let data = img.as_raw();
     let stride = width as usize * 3;
     let sample = |x: i64, y: i64, channel: usize| {

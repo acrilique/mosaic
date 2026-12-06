@@ -41,6 +41,10 @@ menu:
     reverse_sort: Reverse Sort
     hidden_pictures: Hidden Pictures
     tags: Tags
+    people: People
+    show_faces: Show Faces
+    rename_person: Rename Person…
+    remove_person: Remove Person…
     sort_by: Sort By
     by_name: Name
     by_date: Date
@@ -327,6 +331,26 @@ tags:
     add: Add a tag
     remove: Remove this tag
     none_selected: Select pictures to see and change their tags.
+people:
+    title: People
+    add_name: Add a name
+    add_manually: Add a person manually
+    remove_name: Take the name off this face
+    remove_face: Remove this face
+    remove_face_ok: Remove Face
+    remove_face_question: Remove this face? It has no name, so its box is taken out of the folder's .picasa.ini, and nothing here can find it again.
+    none: No people are named in this picture.
+    open_hint: Open a picture to name the people in it.
+    draw_hint: Drag a box around a face on the picture, then type the name.
+    rename: Rename Person
+    name: Name
+    merge: Merge People
+    merge_ok: Merge
+    merge_question: There is already a person named "%{into}". Merge "%{from}" into "%{into}"? Every face of "%{from}" becomes one of "%{into}".
+    remove: Remove Person
+    remove_question:
+        one: Remove "%{name}"? The face in %{n} picture stays marked on it, without a name. The picture itself is not touched.
+        other: Remove "%{name}"? The faces in %{n} pictures stay marked on them, without a name. The pictures themselves are not touched.
 manager:
     title: Folder Manager
     pick: Choose a folder on the left.
@@ -344,6 +368,7 @@ error:
     bad_name: '"%{name}" cannot be used as a name.'
     file: '%{file}: %{error}'
     remember_album: 'Could not remember the album: %{error}'
+    remember_person: 'Could not remember the person: %{error}'
     remember_settings: 'Could not remember the settings: %{error}'
     export_nowhere: Choose a folder to export to.
     export_own_folder: 'Nothing was exported: %{folder} is the folder the pictures are in. Choose another location or folder name.'

@@ -37,6 +37,10 @@ menu:
     reverse_sort: Inverteix l'ordre
     hidden_pictures: Fotos amagades
     tags: Etiquetes
+    people: Persones
+    show_faces: Mostra les cares
+    rename_person: Canvia el nom de la persona…
+    remove_person: Treu la persona…
     sort_by: Ordena per
     by_name: Nom
     by_date: Data
@@ -322,6 +326,27 @@ tags:
     add: Afegeix una etiqueta
     remove: Treu aquesta etiqueta
     none_selected: Seleccioneu fotos per veure'n i canviar-ne les etiquetes.
+people:
+    title: Persones
+    add_name: Afegeix un nom
+    add_manually: Afegeix una persona a mà
+    remove_name: Treu el nom d'aquesta cara
+    remove_face: Treu aquesta cara
+    remove_face_ok: Treu la cara
+    remove_face_question: Voleu treure aquesta cara? No té nom, de manera que el seu requadre surt del .picasa.ini de la carpeta, i aquí no hi ha res que
+        el pugui tornar a trobar.
+    none: No hi ha cap persona amb nom en aquesta foto.
+    open_hint: Obriu una foto per posar nom a les persones que hi surten.
+    draw_hint: Arrossegueu un requadre al voltant d'una cara de la foto i escriviu-ne el nom.
+    rename: Canvia el nom de la persona
+    name: Nom
+    merge: Fusiona les persones
+    merge_ok: Fusiona
+    merge_question: Ja hi ha una persona que es diu «%{into}». Voleu fusionar «%{from}» amb «%{into}»? Totes les cares de «%{from}» passaran a ser de «%{into}».
+    remove: Treu la persona
+    remove_question:
+        one: Voleu treure «%{name}»? La cara de %{n} foto hi continuarà marcada, sense nom. La foto mateixa no es toca.
+        other: Voleu treure «%{name}»? Les cares de %{n} fotos hi continuaran marcades, sense nom. Les fotos mateixes no es toquen.
 manager:
     title: Gestor de carpetes
     pick: Trieu una carpeta a l'esquerra.
@@ -339,6 +364,7 @@ error:
     bad_name: «%{name}» no es pot fer servir com a nom.
     file: '%{file}: %{error}'
     remember_album: "No s'ha pogut recordar l'àlbum: %{error}"
+    remember_person: "No s'ha pogut recordar la persona: %{error}"
     remember_settings: "No s'ha pogut recordar la configuració: %{error}"
     export_nowhere: Trieu una carpeta on exportar.
     export_own_folder: "No s'ha exportat res: %{folder} és la carpeta on són les imatges. Trieu una altra ubicació o un altre nom de carpeta."
