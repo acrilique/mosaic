@@ -69,6 +69,14 @@ impl Section {
     pub fn is_empty(&self) -> bool {
         self.iter().next().is_none()
     }
+
+    /// The same entries under another name: how a photo's record follows
+    /// the photo when it is renamed or moved.
+    #[must_use]
+    pub fn renamed(mut self, name: &str) -> Self {
+        name.clone_into(&mut self.name);
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -215,6 +223,23 @@ impl IniDocument {
         let before = self.sections.len();
         self.sections.retain(|s| s.name != name);
         self.sections.len() != before
+    }
+
+    pub fn take_section(&mut self, name: &str) -> Option<Section> {
+        let index = self.sections.iter().position(|s| s.name == name)?;
+        Some(self.sections.remove(index))
+    }
+
+    /// Takes the place of a section of the same name, if there is one.
+    pub fn put_section(&mut self, section: Section) {
+        match self.sections.iter_mut().find(|s| s.name == section.name) {
+            Some(existing) => *existing = section,
+            None => self.sections.push(section),
+        }
+    }
+
+    pub fn sections_mut(&mut self) -> impl Iterator<Item = &mut Section> {
+        self.sections.iter_mut()
     }
 }
 

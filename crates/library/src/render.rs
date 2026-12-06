@@ -319,6 +319,17 @@ fn changes_pixels(filter: &Filter) -> bool {
         && filter.name != "crop"
 }
 
+/// The picture's size in pixels as stored, without decoding it.
+#[must_use]
+pub fn dimensions(path: &Path) -> Option<(u32, u32)> {
+    ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
+}
+
 pub fn load_oriented(path: &Path) -> ImageResult<DynamicImage> {
     let reader = ImageReader::new(BufReader::new(std::fs::File::open(path)?));
     // Trust the contents over the extension: mislabelled files are common.

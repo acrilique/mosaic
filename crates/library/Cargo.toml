@@ -12,6 +12,8 @@ picasa-format = { path = "../picasa-format" }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 ttf-parser = "0.25"
 fontdb = "0.24"
+notify = "9"
+trash = "5.4.0"
 
 [lints]
 workspace = true

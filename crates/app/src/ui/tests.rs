@@ -11,12 +11,14 @@ use image::{Rgb, RgbImage};
 use super::*;
 use crate::model::tests::temp_dir;
 
-struct Fixture {
-    dir: PathBuf,
-    cx: HeadlessAppContext,
-    window: AnyWindowHandle,
-    view: Entity<MosaicApp>,
+pub(super) struct Fixture {
+    pub dir: PathBuf,
+    pub cx: HeadlessAppContext,
+    pub window: AnyWindowHandle,
+    pub view: Entity<MosaicApp>,
     shots: Option<PathBuf>,
+    /// The files outlive this run of the app, for another to find.
+    keep: bool,
 }
 
 /// A picture with some structure, so thumbnails are easy to tell apart.
@@ -43,7 +45,7 @@ fn picture(width: u32, height: u32, seed: u32) -> RgbImage {
     })
 }
 
-fn build_library(root: &Path) {
+pub(super) fn build_library(root: &Path) {
     let mut seed = 0;
     for (folder, count, ini) in [
         (
@@ -85,10 +87,21 @@ fn build_library(root: &Path) {
 }
 
 impl Fixture {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let dir = temp_dir(name);
+        build_library(&dir.join("photos"));
+        Self::start(dir)
+    }
+
+    /// Starts the app on what is in `dir`, as a second run would.
+    pub(super) fn start(dir: PathBuf) -> Self {
+        Self::start_watching(dir, false)
+    }
+
+    /// Changes are fed in by hand unless `watch`, so that a test does not
+    /// depend on when the system reports them.
+    pub(super) fn start_watching(dir: PathBuf, watch: bool) -> Self {
         let photos = dir.join("photos");
-        build_library(&photos);
 
         let mut cx = HeadlessAppContext::with_platform(
             gpui_kit::platform::current_platform(true).text_system(),
@@ -100,6 +113,17 @@ impl Fixture {
             init(cx);
         });
         let cache = dir.join("cache");
+        let state = dir.join("state");
+        // As the program does: the folders of the run before, if there was one.
+        let roots_file = state.join("folders.txt");
+        let roots = if roots_file.exists() {
+            state::load_roots(&roots_file)
+        } else {
+            vec![Root {
+                path: photos,
+                mode: Mode::Always,
+            }]
+        };
         // Picasa's central list knows Maria under a newer name.
         let picasa = dir.join("Picasa2");
         std::fs::create_dir_all(picasa.join("contacts")).unwrap();
@@ -123,10 +147,12 @@ impl Fixture {
                     cx,
                     |window, cx| {
                         let config = Config {
-                            roots: vec![photos],
-                            roots_file: None,
+                            roots,
+                            roots_file: Some(roots_file),
+                            state_dir: Some(state),
                             cache_dir: cache,
                             picasa_dirs: vec![picasa],
+                            watch,
                         };
                         cx.new(|cx| MosaicApp::new(config, window, cx))
                     },
@@ -140,13 +166,14 @@ impl Fixture {
             window,
             view,
             shots,
+            keep: false,
         };
         fixture.settle();
         fixture
     }
 
     /// Lets the scan and thumbnail loading finish, redrawing as they do.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         for _ in 0..6 {
             self.cx.run_until_parked();
             self.cx
@@ -155,19 +182,19 @@ impl Fixture {
         }
     }
 
-    fn act(&mut self, action: impl FnOnce(&mut Window, &mut App)) {
+    pub(super) fn act(&mut self, action: impl FnOnce(&mut Window, &mut App)) {
         self.cx
             .update_window(self.window, |_, window, cx| action(window, cx))
             .unwrap();
         self.settle();
     }
 
-    fn read<R>(&mut self, read: impl FnOnce(&MosaicApp) -> R) -> R {
+    pub(super) fn read<R>(&mut self, read: impl FnOnce(&MosaicApp) -> R) -> R {
         let view = self.view.clone();
         self.cx.update(|cx| read(view.read(cx)))
     }
 
-    fn shot(&mut self, name: &str) {
+    pub(super) fn shot(&mut self, name: &str) {
         let Some(dir) = self.shots.clone() else {
             return;
         };
@@ -180,7 +207,11 @@ impl Fixture {
         }
     }
 
-    fn ini(&self, folder: &str) -> String {
+    pub(super) fn folder_key(&self, folder: &str) -> Key {
+        Key::Folder(self.dir.join("photos").join(folder))
+    }
+
+    pub(super) fn ini(&self, folder: &str) -> String {
         std::fs::read_to_string(self.dir.join("photos").join(folder).join(".picasa.ini"))
             .unwrap_or_default()
     }
@@ -188,11 +219,23 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        if !self.keep {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 }
 
-fn show(fx: &mut Fixture, title: &str) -> usize {
+impl Fixture {
+    /// Closes the app and starts it again on the same files.
+    pub(super) fn restart(mut self) -> Self {
+        self.keep = true;
+        let dir = self.dir.clone();
+        drop(self);
+        Self::start(dir)
+    }
+}
+
+pub(super) fn show(fx: &mut Fixture, title: &str) -> usize {
     let sidebar_row = fx.read(|view| {
         let collection = view
             .library
@@ -202,7 +245,7 @@ fn show(fx: &mut Fixture, title: &str) -> usize {
             .unwrap();
         view.sidebar_rows
             .iter()
-            .position(|row| *row == SidebarRow::Item(collection))
+            .position(|row| row.collection() == Some(collection))
             .unwrap()
     });
     fx.act(|window, cx| window.click(("sidebar-row", sidebar_row), cx));
@@ -245,7 +288,10 @@ fn library_view_selects_stars_and_rotates() {
             "Estiu a la Costa Brava"
         ]
     );
-    assert_eq!(fx.read(|view| view.current.clone()), Some(Key::Folder(2)));
+    assert_eq!(
+        fx.read(|view| view.current.clone()),
+        Some(fx.folder_key("Varis"))
+    );
     fx.shot("1-library");
 
     let row = show(&mut fx, "Varis");
@@ -274,7 +320,10 @@ fn library_view_selects_stars_and_rotates() {
     assert_eq!(fx.ini("Varis"), "");
 
     let row = show(&mut fx, "Estiu a la Costa Brava");
-    assert_eq!(fx.read(|view| view.current.clone()), Some(Key::Folder(0)));
+    assert_eq!(
+        fx.read(|view| view.current.clone()),
+        Some(fx.folder_key("2011 Estiu"))
+    );
     fx.act(|window, cx| window.click(("thumb", row * 1000 + 3), cx));
     fx.act(|window, cx| window.click("rotate-cw", cx));
     assert!(
@@ -337,11 +386,14 @@ fn viewer_opens_steps_and_closes() {
     assert!(fx.read(|view| view.viewer.is_none()));
 
     show(&mut fx, "Nadal 2014");
-    assert_eq!(fx.read(|view| view.current.clone()), Some(Key::Folder(1)));
+    assert_eq!(
+        fx.read(|view| view.current.clone()),
+        Some(fx.folder_key("2014 Nadal"))
+    );
 }
 
 impl Fixture {
-    fn update(
+    pub(super) fn update(
         &mut self,
         change: impl FnOnce(&mut MosaicApp, &mut Window, &mut Context<MosaicApp>),
     ) {
@@ -350,7 +402,7 @@ impl Fixture {
     }
 
     /// The ini lines of one photo.
-    fn section(&self, folder: &str, file: &str) -> String {
+    pub(super) fn section(&self, folder: &str, file: &str) -> String {
         let ini = self.ini(folder);
         let Some(start) = ini.find(&format!("[{file}]\r\n")) else {
             return String::new();
@@ -359,7 +411,7 @@ impl Fixture {
         body[..body.find('[').unwrap_or(body.len())].to_owned()
     }
 
-    fn open(&mut self, title: &str, photo: usize) {
+    pub(super) fn open(&mut self, title: &str, photo: usize) {
         let row = show(self, title);
         self.act(|window, cx| window.double_click(("thumb", row * 1000 + photo), cx));
     }

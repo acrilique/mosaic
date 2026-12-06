@@ -26,14 +26,46 @@ menu:
     copy_effects: Copy All Effects
     paste_effects: Paste All Effects
     batch_edit: Batch Edit
+    new_album: New Album…
+    move_to_new_folder: Move to New Folder…
+    rename: Rename…
+    delete: Delete from Disk
+    select_all: Select All
+    folder_view: Folder View
+    flat_view: Flat Folder View
+    tree_view: Tree View
+    sort_created: Sort by Creation Date
+    sort_changed: Sort by Recent Changes
+    sort_size: Sort by Size
+    sort_name: Sort by Name
+    reverse_sort: Reverse Sort
+    hidden_pictures: Hidden Pictures
+    tags: Tags
+    sort_by: Sort By
+    by_name: Name
+    by_date: Date
+    by_size: Size
+    album_properties: Edit Album Description…
+    delete_album: Delete Album…
+    remove_folder: Remove from Mosaic…
+    add_to_album: Add to Album
+    remove_from_album: Remove from Album
+    hide: Hide
+    unhide: Unhide
+    open: View and Edit
+    tools: Tools
+    folder_manager: Folder Manager…
 toolbar:
     add_folder: Add Folder…
     filters: Filters
     starred_only: Show starred photos only
     faces_only: Show only photos with faces
     search: Search
+    date_range: Filter by date range
+    since: Since %{date}
 dialog:
     add_folder: Add Folder
+    ok: OK
 group:
     albums: Albums
     people: People
@@ -63,6 +95,7 @@ status:
     library: '%{pictures} in %{folders}'
     saving: Saving…
     unsaved: Edits not saved to the file
+    working: Working…
 tray:
     title: Photo Tray
     add_star: Add a star
@@ -82,6 +115,7 @@ viewer:
     people: People
     previous: Previous picture
     next: Next picture
+    make_caption: Make a caption!
 panel:
     basic: Basic Fixes
     tuning: Tuning
@@ -167,11 +201,64 @@ edit:
     ansel: Filtered black and white
     radsat: Focal black and white
     dir_tint: Graduated tint
+album:
+    properties: Album Properties
+    name: Name
+    date: Date
+    description: Description
+    adding:
+        one: The %{n} selected picture will be added to it.
+        other: The %{n} selected pictures will be added to it.
+    delete: Delete Album
+    delete_question: Delete the album "%{name}"? Its pictures stay in their folders.
+rename:
+    title: Rename File
+    title_many: Rename Files
+    name: Name
+    many_hint: The first picture takes this name, and the others a number after it.
+    date: Include the date
+    size: Include the image resolution
+    ok: Rename
+delete:
+    title: Confirm Delete
+    question:
+        one: Send %{n} picture to the trash?
+        other: Send %{n} pictures to the trash?
+move:
+    title: Confirm Move
+    ok: Move
+    question:
+        one: Move %{n} picture to the folder "%{folder}" on disk?
+        other: Move %{n} pictures to the folder "%{folder}" on disk?
+    new_folder: Move to New Folder
+    folder_name: Folder name
+    new_folder_in: The folder will be created in %{folder}.
+tags:
+    title: Tags
+    add: Add a tag
+    remove: Remove this tag
+    none_selected: Select pictures to see and change their tags.
+manager:
+    title: Folder Manager
+    pick: Choose a folder on the left.
+    once: Scan Once
+    remove: Remove from Mosaic
+    always: Scan Always
+    watched: Watched Folders
+    remove_ok: Remove
+    remove_question: Remove "%{folder}" from Mosaic? Its pictures stay on the disk.
 error:
     remember_folder: 'Could not remember the folder: %{error}'
     save_change: 'Could not save the change in %{folder}: %{error}'
     save_photo: 'Could not save %{file}: %{error}'
     save_unsupported: '%{file} was not saved: it has edits Mosaic cannot show yet (%{edits}), and saving would lose them.'
+    bad_name: '"%{name}" cannot be used as a name.'
+    file: '%{file}: %{error}'
+    remember_album: 'Could not remember the album: %{error}'
+    remember_settings: 'Could not remember the settings: %{error}'
+    tags_unsupported:
+        one: Tags can only be stored in JPEG files; %{n} picture was left as it was.
+        other: Tags can only be stored in JPEG files; %{n} pictures were left as they were.
 date:
     long: '%{day} %{month} %{year}'
     month:

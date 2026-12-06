@@ -264,3 +264,58 @@ fn a_crop_switched_off_is_not_written_to_the_key() {
     meta.set_filters("a.jpg", &off);
     assert_eq!(meta.image("a.jpg").unwrap().crop(), None);
 }
+
+#[test]
+fn albums_are_defined_where_their_photos_are() {
+    let mut meta = FolderMeta::default();
+    let album = picasa_format::Album {
+        token: "abc".into(),
+        name: Some("Millors".into()),
+        date: Some("2011-08-02T18:21:07+02:00".into()),
+        description: None,
+    };
+    meta.set_album(&album);
+    meta.set_in_album("a.jpg", "abc", true);
+    meta.set_in_album("a.jpg", "abc", true);
+    meta.set_in_album("b.jpg", "abc", true);
+    meta.set_in_album("b.jpg", "other", true);
+    assert_eq!(
+        String::from_utf8(meta.doc.to_bytes()).unwrap(),
+        "[.album:abc]\r\ntoken=abc\r\nname=Millors\r\ndate=2011-08-02T18:21:07+02:00\r\n\
+         [a.jpg]\r\nalbums=abc\r\n[b.jpg]\r\nalbums=abc,other\r\n"
+    );
+    assert_eq!(meta.albums(), [album]);
+
+    meta.set_in_album("a.jpg", "abc", false);
+    assert_eq!(meta.albums().len(), 1);
+    meta.remove_album("abc");
+    assert_eq!(
+        String::from_utf8(meta.doc.to_bytes()).unwrap(),
+        "[b.jpg]\r\nalbums=other\r\n"
+    );
+}
+
+#[test]
+fn a_record_moves_with_what_it_refers_to() {
+    let mut from = FolderMeta::parse(
+        b"[Contacts2]\r\naa=Anna;;\r\nbb=Bernat;;\r\n\
+          [.album:abc]\r\nname=Millors\r\ntoken=abc\r\n\
+          [IMG.JPG]\r\nstar=yes\r\nalbums=abc\r\nfaces=rect64(1),aa\r\nunknown=kept\r\n",
+    );
+    let mut to = FolderMeta::parse(b"[new.jpg]\r\nstar=yes\r\nrotate=rotate(1)\r\n");
+    let record = from.take_image("img.jpg").unwrap();
+    assert!(from.image("IMG.JPG").is_none());
+    to.put_image("new.jpg", record, &from);
+    assert_eq!(
+        String::from_utf8(to.doc.to_bytes()).unwrap(),
+        "[.album:abc]\r\nname=Millors\r\ntoken=abc\r\n\
+         [Contacts2]\r\naa=Anna;;\r\n\
+         [new.jpg]\r\nstar=yes\r\nalbums=abc\r\nfaces=rect64(1),aa\r\nunknown=kept\r\n"
+    );
+
+    to.set_hidden("new.jpg", true);
+    assert!(to.image("new.jpg").unwrap().hidden());
+    to.set_hidden("new.jpg", false);
+    to.set_caption("new.jpg", Some("Hola"));
+    assert_eq!(to.image("new.jpg").unwrap().caption(), Some("Hola"));
+}

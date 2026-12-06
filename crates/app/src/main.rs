@@ -1,6 +1,7 @@
 mod i18n;
 mod images;
 mod model;
+mod state;
 mod ui;
 
 use std::path::PathBuf;
@@ -11,24 +12,31 @@ fn main() {
     // Folders given on the command line are shown for this run only;
     // otherwise the remembered ones are used and changes to them are saved.
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    let roots_file = dirs::config_dir().map(|dir| dir.join("mosaic/folders.txt"));
+    let config_dir = dirs::config_dir().map(|dir| dir.join("mosaic"));
+    let roots_file = config_dir.as_ref().map(|dir| dir.join("folders.txt"));
     let cache_dir = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("mosaic/thumbnails");
+        .join("mosaic");
 
     let (roots, roots_file) = if args.is_empty() {
         (
-            roots_file.as_deref().map_or_default(model::load_roots),
+            roots_file.as_deref().map_or_default(state::load_roots),
             roots_file,
         )
     } else {
-        (args, None)
+        let always = |path| state::Root {
+            path,
+            mode: state::Mode::Always,
+        };
+        (args.into_iter().map(always).collect(), None)
     };
     i18n::init();
     ui::run(ui::Config {
         roots,
         roots_file,
+        state_dir: config_dir,
         cache_dir,
         picasa_dirs: model::find_picasa_dirs(),
+        watch: true,
     });
 }

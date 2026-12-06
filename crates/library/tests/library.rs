@@ -60,7 +60,8 @@ fn scan_finds_only_photo_folders() {
     let folder = &folders[0];
     assert_eq!(folder.display_name(), "Summer trip");
     let names: Vec<_> = folder.photos.iter().map(|p| p.file_name.as_str()).collect();
-    assert_eq!(names, ["B.PNG", "a.png"]);
+    // Without regard to case, as Picasa listed them.
+    assert_eq!(names, ["a.png", "B.PNG"]);
 }
 
 #[test]

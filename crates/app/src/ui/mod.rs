@@ -9,16 +9,27 @@
 #![expect(clippy::unreadable_literal, reason = "colours read best as RRGGBB")]
 
 mod bottom;
+mod dialogs;
 mod edit;
+mod folders;
 mod library;
+mod organise;
+#[cfg(test)]
+mod organise_tests;
 mod panel;
+mod tags;
 #[cfg(test)]
 mod tests;
 mod viewer;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
+
+use futures::StreamExt as _;
+use futures::channel::mpsc::UnboundedReceiver;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
@@ -35,7 +46,8 @@ use rust_i18n::t;
 
 use crate::i18n::{self, tr};
 use crate::images::{self, ThumbStore};
-use crate::model::{self, Filter, Key, Library, PhotoId, Row, SidebarRow};
+use crate::model::{self, Filter, Key, Library, PhotoId, Row, SidebarRow, View};
+use crate::state::{self, AlbumStore, Mode, Root, Settings};
 
 actions!(
     mosaic,
@@ -49,7 +61,14 @@ actions!(
         RotateCounterClockwise,
         Undo,
         Redo,
-        Save
+        Save,
+        NewAlbum,
+        Rename,
+        Delete,
+        Hide,
+        Unhide,
+        ToggleTags,
+        SelectAll
     ]
 );
 
@@ -72,7 +91,19 @@ const TOOLBAR_HEIGHT: f32 = 44.;
 const STATUS_HEIGHT: f32 = 24.;
 const TRAY_HEIGHT: f32 = 68.;
 const SIDEBAR_WIDTH: f32 = 236.;
+const TAGS_WIDTH: f32 = 196.;
 const SCROLLBAR_WIDTH: f32 = 14.;
+/// How long changes in the folders are gathered before they are looked at:
+/// a copy of many photos is one change, not many.
+const SETTLE: Duration = Duration::from_millis(400);
+/// Photos read between two updates of the window while a new library is
+/// being read for the first time.
+const READ_BATCH: usize = 1000;
+/// How long the library must stay as it is before the index is written.
+const INDEX_DELAY: Duration = Duration::from_secs(3);
+/// What the status bar says while photos are saved, or files moved about.
+const SAVING: &str = "status.saving";
+const WORKING: &str = "status.working";
 const LIGHTBOX_PADDING: f32 = 14.;
 const HEADER_HEIGHT: f32 = 66.;
 /// Space around each thumbnail inside its cell.
@@ -127,25 +158,63 @@ struct Anchor {
 
 pub struct MosaicApp {
     focus: FocusHandle,
-    roots: Vec<PathBuf>,
+    roots: Vec<Root>,
     /// Where `roots` is saved; `None` when they came from the command line.
     roots_file: Option<PathBuf>,
+    /// Where the settings are saved.
+    settings_file: Option<PathBuf>,
+    index_file: PathBuf,
+    /// Folders the index holds for other runs than this one (one given
+    /// folders on the command line), kept so that saving does not drop them.
+    foreign: Vec<mosaic_library::Folder>,
     picasa_dirs: Vec<PathBuf>,
-    library: Library,
+    pub(crate) library: Library,
+    albums: AlbumStore,
+    settings: Settings,
+    /// Nothing can be shown yet: there is no index and the first scan runs.
     loading: bool,
+    watch: bool,
+    watcher: Option<mosaic_library::watch::Watcher>,
+    scan_task: Option<Task<()>>,
+    read_task: Option<Task<()>>,
+    watch_task: Option<Task<()>>,
+    index_task: Option<Task<()>>,
     collapsed: [bool; 3],
+    /// Directories of the tree view whose contents are folded away.
+    closed_dirs: HashSet<PathBuf>,
     pub(crate) thumbs: ThumbStore,
     thumb_size: f32,
     slider: Entity<SliderState>,
     search: Entity<InputState>,
+    date_slider: Entity<SliderState>,
+    /// The caption under the picture in the viewer.
+    photo_caption: Entity<InputState>,
+    new_tag: Entity<InputState>,
     /// The edit panel's sliders, in the order of [`edit::Knob::ALL`].
     knobs: Vec<Entity<SliderState>>,
     /// The Text tool's input.
     caption: Entity<InputState>,
     /// What Copy All Effects took.
     copied: Vec<picasa_format::Filter>,
-    /// Photos are being saved or reverted.
+    /// Photos are being saved or reverted, or files moved about.
     busy: bool,
+    /// What `busy` is about, as the key of what the status bar says.
+    busy_with: &'static str,
+    /// The caption as last put in the field, and whose it is, to tell
+    /// when it was edited.
+    caption_shown: Option<(PathBuf, String)>,
+    /// While folders are read again after files were renamed or moved:
+    /// where each went, so that the selection follows.
+    moved: std::collections::HashMap<PathBuf, PathBuf>,
+    /// Likewise, the photo to show if the open one is gone.
+    viewer_fallback: Option<PathBuf>,
+    /// What was asked for while `busy` and could not be refused without
+    /// losing something the user typed; done once the work ends.
+    pending: Vec<Pending>,
+    /// The library's revision as the index last written has it.
+    indexed: u64,
+    /// The Folder Manager, while its dialog is open.
+    folder_manager: Option<gpui_kit::WeakEntity<folders::FolderManager>>,
 
     /// Bumped whenever `library.collections` changes.
     generation: u64,
@@ -173,13 +242,20 @@ pub struct MosaicApp {
     _subscriptions: Vec<Subscription>,
 }
 
+type Pending = Box<dyn FnOnce(&mut MosaicApp, &mut Window, &mut Context<MosaicApp>)>;
+
 pub struct Config {
-    pub roots: Vec<PathBuf>,
+    pub roots: Vec<Root>,
     /// Where `roots` is saved; `None` when they came from the command line.
     pub roots_file: Option<PathBuf>,
+    /// Where the settings and the album list are kept.
+    pub state_dir: Option<PathBuf>,
+    /// For the thumbnails and the index.
     pub cache_dir: PathBuf,
     /// Picasa's own data folders, for the current names of people.
     pub picasa_dirs: Vec<PathBuf>,
+    /// Whether to follow changes in the folders as they happen.
+    pub watch: bool,
 }
 
 pub fn run(config: Config) {
@@ -237,6 +313,13 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-z", Undo, Some("Mosaic")),
         KeyBinding::new("ctrl-y", Redo, Some("Mosaic")),
         KeyBinding::new("ctrl-s", Save, Some("Mosaic")),
+        KeyBinding::new("ctrl-n", NewAlbum, Some("Mosaic")),
+        KeyBinding::new("f2", Rename, Some("Mosaic")),
+        KeyBinding::new("delete", Delete, Some("Mosaic")),
+        KeyBinding::new("ctrl-h", Hide, Some("Mosaic")),
+        KeyBinding::new("ctrl-shift-h", Unhide, Some("Mosaic")),
+        KeyBinding::new("ctrl-t", ToggleTags, Some("Mosaic")),
+        KeyBinding::new("ctrl-a", SelectAll, Some("Mosaic")),
     ]);
 }
 
@@ -250,20 +333,12 @@ impl MosaicApp {
                 .step(4.)
                 .default_value(THUMB_DEFAULT)
         });
-        let caption = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("text.placeholder")));
-        let knobs: Vec<Entity<SliderState>> = edit::Knob::ALL
-            .iter()
-            .map(|knob| {
-                let (min, max) = knob.range();
-                cx.new(|_| {
-                    SliderState::new()
-                        .min(min)
-                        .max(max)
-                        .step((max - min) / 200.)
-                        .default_value(min.max(0.))
-                })
-            })
-            .collect();
+        let (caption, typed) = Self::text_field(window, cx);
+        let photo_caption =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("viewer.make_caption")));
+        let new_tag = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("tags.add")));
+        let date_slider = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.005));
+        let (knobs, knob_subscriptions) = Self::knobs(window, cx);
         let mut subscriptions = vec![
             cx.subscribe(&search, |view, search, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -276,53 +351,60 @@ impl MosaicApp {
                 view.thumb_size = value.end();
                 cx.notify();
             }),
-            cx.subscribe_in(
-                &caption,
-                window,
-                |view, caption, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        let text = caption.read(cx).value().to_string();
-                        view.change_tool(window, cx, |tool| {
-                            if let edit::Tool::Text { block, .. } = tool {
-                                block.text = text;
-                            }
-                        });
-                    }
-                },
-            ),
+            typed,
         ];
-        for (knob, state) in edit::Knob::ALL.into_iter().zip(&knobs) {
-            subscriptions.push(cx.subscribe_in(
-                state,
-                window,
-                move |view, _, event: &SliderEvent, window, cx| {
-                    let (value, released) = match event {
-                        SliderEvent::Change(value) => (value.end(), false),
-                        SliderEvent::Release(value) => (value.end(), true),
-                    };
-                    view.on_knob(knob, value, released, window, cx);
-                },
-            ));
-        }
+        subscriptions.extend(Self::organising_subscriptions(
+            &date_slider,
+            &photo_caption,
+            &new_tag,
+            window,
+            cx,
+        ));
+        subscriptions.extend(knob_subscriptions);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
 
+        let state_file = |name: &str| config.state_dir.as_ref().map(|dir| dir.join(name));
+        let settings_file = state_file("settings.ini");
+        let settings = settings_file.as_deref().map_or_default(Settings::load);
         let mut view = MosaicApp {
             focus,
             roots: config.roots,
             roots_file: config.roots_file,
+            settings_file,
+            index_file: config.cache_dir.join("index.bin"),
+            foreign: Vec::new(),
             picasa_dirs: config.picasa_dirs,
             library: Library::default(),
+            albums: AlbumStore::load(state_file("albums.ini")),
+            settings,
             loading: false,
+            watch: config.watch,
+            watcher: None,
+            scan_task: None,
+            read_task: None,
+            watch_task: None,
+            index_task: None,
             collapsed: [false; 3],
-            thumbs: ThumbStore::new(config.cache_dir),
+            closed_dirs: HashSet::new(),
+            thumbs: ThumbStore::new(config.cache_dir.join("thumbnails")),
             thumb_size: THUMB_DEFAULT,
             slider,
             search,
+            date_slider,
+            photo_caption,
+            new_tag,
             knobs,
             caption,
             copied: Vec::new(),
             busy: false,
+            busy_with: SAVING,
+            caption_shown: None,
+            moved: std::collections::HashMap::new(),
+            viewer_fallback: None,
+            pending: Vec::new(),
+            indexed: 0,
+            folder_manager: None,
             generation: 0,
             layout: (0, 0, u64::MAX),
             rows: Vec::new(),
@@ -340,48 +422,426 @@ impl MosaicApp {
             error: None,
             _subscriptions: subscriptions,
         };
-        view.reload(cx);
+        view.open_index(window, cx);
         view
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
-        let roots = self.roots.clone();
+    /// The Text tool's field, whose text goes to the caption being drawn.
+    fn text_field(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<InputState>, Subscription) {
+        let caption = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("text.placeholder")));
+        let typed = cx.subscribe_in(
+            &caption,
+            window,
+            |view, caption, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = caption.read(cx).value().to_string();
+                    view.change_tool(window, cx, |tool| {
+                        if let edit::Tool::Text { block, .. } = tool {
+                            block.text = text;
+                        }
+                    });
+                }
+            },
+        );
+        (caption, typed)
+    }
+
+    /// The edit panel's sliders, each telling the view when it is moved.
+    fn knobs(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Vec<Entity<SliderState>>, Vec<Subscription>) {
+        let knobs: Vec<Entity<SliderState>> = edit::Knob::ALL
+            .iter()
+            .map(|knob| {
+                let (min, max) = knob.range();
+                cx.new(|_| {
+                    SliderState::new()
+                        .min(min)
+                        .max(max)
+                        .step((max - min) / 200.)
+                        .default_value(min.max(0.))
+                })
+            })
+            .collect();
+        let subscriptions = edit::Knob::ALL
+            .into_iter()
+            .zip(&knobs)
+            .map(|(knob, state)| {
+                cx.subscribe_in(
+                    state,
+                    window,
+                    move |view, _, event: &SliderEvent, window, cx| {
+                        let (value, released) = match event {
+                            SliderEvent::Change(value) => (value.end(), false),
+                            SliderEvent::Release(value) => (value.end(), true),
+                        };
+                        view.on_knob(knob, value, released, window, cx);
+                    },
+                )
+            })
+            .collect();
+        (knobs, subscriptions)
+    }
+
+    /// What the date slider, the caption line and the tag field do.
+    fn organising_subscriptions(
+        date_slider: &Entity<SliderState>,
+        photo_caption: &Entity<InputState>,
+        new_tag: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [Subscription; 3] {
+        [
+            cx.subscribe(date_slider, |view, _, event: &SliderEvent, cx| {
+                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                view.set_date_filter(value.end(), cx);
+            }),
+            // Enter keeps the caption, and so does clicking elsewhere.
+            cx.subscribe_in(
+                photo_caption,
+                window,
+                |view, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => {
+                        view.commit_caption(window, cx);
+                        // Back to the picture, where the arrow keys step.
+                        view.focus.focus(window, cx);
+                    }
+                    InputEvent::Blur => view.commit_caption(window, cx),
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                new_tag,
+                window,
+                |view, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        view.add_typed_tag(window, cx);
+                    }
+                },
+            ),
+        ]
+    }
+
+    fn shown_roots(&self) -> Vec<PathBuf> {
+        let mut roots = state::with_mode(&self.roots, Mode::Always);
+        roots.extend(state::with_mode(&self.roots, Mode::Once));
+        roots
+    }
+
+    /// Whether a folder belongs to the library as the roots now define it.
+    fn in_library(&self, path: &std::path::Path) -> bool {
+        matches!(
+            state::mode_of(&self.roots, path),
+            Some(Mode::Always | Mode::Once)
+        )
+    }
+
+    /// Shows what the index remembers, then looks at the folders
+    /// themselves, which takes longer.
+    fn open_index(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let file = self.index_file.clone();
         let picasa_dirs = self.picasa_dirs.clone();
-        let filter = self.library.filter().clone();
         self.loading = true;
-        cx.notify();
-        cx.spawn(async move |view, cx| {
-            let library = cx
+        self.scan_task = Some(cx.spawn_in(window, async move |view, cx| {
+            let (folders, central) = cx
                 .background_spawn(async move {
-                    let mut library = model::load(&roots, &picasa_dirs);
-                    library.set_filter(filter);
-                    library
+                    let folders = mosaic_library::index::load(&file);
+                    (folders, model::central_names(&picasa_dirs))
                 })
                 .await;
-            view.update(cx, |view, cx| {
-                // Photo positions belong to the old scan.
-                view.selected.clear();
-                view.range_start = None;
-                view.viewer = None;
-                view.library = library;
-                view.loading = false;
-                // Open on the folders, as Picasa does, not on the albums above
-                // them. Applied when the rows are next laid out.
-                view.anchor = view
-                    .library
-                    .collections
-                    .iter()
-                    .find(|c| c.kind == model::Kind::Folder)
-                    .map(|c| Anchor {
-                        key: c.key.clone(),
-                        photo: None,
-                        offset: 0.,
-                    });
+            view.update_in(cx, |view, window, cx| {
+                let (ours, foreign): (Vec<_>, Vec<_>) =
+                    folders.into_iter().partition(|f| view.in_library(&f.path));
+                // With remembered folders, what is outside them was removed.
+                if view.roots_file.is_none() {
+                    view.foreign = foreign;
+                }
+                view.library = Library::new(ours, central);
+                view.library.set_roots(view.shown_roots());
+                view.library.set_albums(view.albums.albums());
+                view.library.set_view(view.settings.view);
+                view.loading = view.library.folders.is_empty();
+                view.show_first_folder();
                 view.library_changed(cx);
+                view.rescan(false, window, cx);
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Open on the folders, as Picasa does, not on the albums above them.
+    /// Applied when the rows are next laid out.
+    fn show_first_folder(&mut self) {
+        let first = self
+            .library
+            .collections
+            .iter()
+            .find(|c| c.kind == model::Kind::Folder);
+        self.anchor = first.map(|c| Anchor {
+            key: c.key.clone(),
+            photo: None,
+            offset: 0.,
+        });
+    }
+
+    /// Looks through all the folders again. Those scanned once are only
+    /// looked at if `all`, or if nothing is known of them yet.
+    pub(super) fn rescan(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let mut always = state::with_mode(&self.roots, Mode::Always);
+        let mut once = state::with_mode(&self.roots, Mode::Once);
+        if all {
+            always.append(&mut once);
+        }
+        let excluded = state::with_mode(&self.roots, Mode::Excluded);
+        let known = self.library.folders.clone();
+        self.library.take_written();
+        self.library.set_roots(self.shown_roots());
+        self.scan_task = Some(cx.spawn_in(window, async move |view, cx| {
+            let folders = cx
+                .background_spawn(
+                    async move { model::scan_roots(&always, &once, &excluded, known) },
+                )
+                .await;
+            view.update_in(cx, |view, window, cx| {
+                let first = view.loading;
+                view.loading = false;
+                // What the app wrote while the scan ran is newer than
+                // what the scan saw of it.
+                let stale = view.library.take_written();
+                if folders != view.library.folders {
+                    view.restructure(window, cx, |library| library.set_folders(folders));
+                }
+                if !stale.is_empty() {
+                    view.rescan_now(&stale, window, cx);
+                }
+                if first {
+                    view.show_first_folder();
+                }
+                cx.notify();
+                view.read_photos(window, cx);
+                view.start_watching(window, cx);
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Reads, a batch at a time, the photos no scan has opened yet, for
+    /// their dates, captions and tags; then saves the index.
+    fn read_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let unread = self.library.unread();
+        self.read_task = Some(cx.spawn_in(window, async move |view, cx| {
+            for batch in unread.chunks(READ_BATCH) {
+                let batch = batch.to_vec();
+                let read = cx
+                    .background_spawn(async move {
+                        let paths: Vec<PathBuf> = batch.iter().map(|(p, _)| p.clone()).collect();
+                        let read = mosaic_library::scan::read_embedded(&paths);
+                        let known = batch.into_iter().zip(read);
+                        known
+                            .filter_map(|((path, stamp), e)| Some((path, stamp, e?)))
+                            .collect()
+                    })
+                    .await;
+                let applied = view.update(cx, |view, cx| {
+                    view.library_will_change();
+                    view.library.set_embedded(read);
+                    view.library_changed(cx);
+                });
+                if applied.is_err() {
+                    return;
+                }
+            }
+            if let Ok(saving) = view.read_with(cx, Self::index_snapshot) {
+                cx.background_spawn(saving).await;
+            }
+        }));
+    }
+
+    fn start_watching(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.watch {
+            return;
+        }
+        let (sender, receiver) = futures::channel::mpsc::unbounded();
+        let watched = state::with_mode(&self.roots, Mode::Always);
+        self.watcher = mosaic_library::watch::watch(&watched, move |dir| {
+            let _ = sender.unbounded_send(dir);
+        })
+        .ok();
+        self.watch_task = Some(cx.spawn_in(window, async move |view, cx| {
+            let mut receiver: UnboundedReceiver<PathBuf> = receiver;
+            while let Some(first) = receiver.next().await {
+                cx.background_executor().timer(SETTLE).await;
+                let mut dirs = vec![first];
+                while let Ok(dir) = receiver.try_recv() {
+                    dirs.push(dir);
+                }
+                let told = view.update_in(cx, |view, window, cx| {
+                    view.folders_changed(dirs, window, cx);
+                });
+                if told.is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// Something happened in these directories: they are read again in
+    /// the background, and the library follows if they are not as it has
+    /// them.
+    pub(crate) fn folders_changed(
+        &mut self,
+        mut dirs: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        dirs.sort();
+        dirs.dedup();
+        // A folder scanned once is not followed, even inside a watched one.
+        dirs.retain(|dir| state::mode_of(&self.roots, dir) == Some(Mode::Always));
+        if dirs.is_empty() {
+            return;
+        }
+        let (known, existing, excluded) = self.rescan_inputs(&dirs);
+        cx.spawn_in(window, async move |view, cx| {
+            let changes = cx
+                .background_spawn(async move { model::rescan(&dirs, &known, &existing, &excluded) })
+                .await;
+            view.update_in(cx, |view, window, cx| {
+                view.apply_changes(changes, window, cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    fn rescan_inputs(
+        &self,
+        dirs: &[PathBuf],
+    ) -> (mosaic_library::scan::Known, Vec<PathBuf>, Vec<PathBuf>) {
+        let folders = &self.library.folders;
+        let known = dirs
+            .iter()
+            .filter_map(|dir| self.library.folder_index(dir))
+            .map(|index| (folders[index].path.clone(), folders[index].clone()))
+            .collect();
+        let existing = folders.iter().map(|f| f.path.clone()).collect();
+        (
+            known,
+            existing,
+            state::with_mode(&self.roots, Mode::Excluded),
+        )
+    }
+
+    /// Reads directories again at once, for after the app itself changed
+    /// what is in them.
+    pub(super) fn rescan_now(
+        &mut self,
+        dirs: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (known, existing, excluded) = self.rescan_inputs(dirs);
+        let changes = model::rescan(dirs, &known, &existing, &excluded);
+        self.apply_changes(changes, window, cx);
+    }
+
+    fn apply_changes(
+        &mut self,
+        mut changes: Vec<(PathBuf, Option<mosaic_library::Folder>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Most of what the watcher reports is the app's own writing, which
+        // the library already knows of.
+        changes.retain(|(path, folder)| {
+            let known = self.library.folder_index(path);
+            known.map(|index| &self.library.folders[index]) != folder.as_ref()
+        });
+        if changes.is_empty() {
+            return;
+        }
+        self.restructure(window, cx, |library| library.apply(changes));
+        self.read_photos(window, cx);
+    }
+
+    /// Changes which folders and photos there are. Positions shift when
+    /// that happens, so what is selected or open is found again by path.
+    pub(super) fn restructure(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Library),
+    ) {
+        self.library_will_change();
+        let path_of = |library: &Library, id: PhotoId| library.photo(id).path.clone();
+        let selected: Vec<PathBuf> = self
+            .selected
+            .iter()
+            .map(|&id| path_of(&self.library, id))
+            .collect();
+        let open = self.viewer.as_ref().map(|v| path_of(&self.library, v.id));
+        let fallback = self.viewer_fallback.take().or_else(|| self.neighbour());
+        change(&mut self.library);
+        let find =
+            |view: &Self, path: &PathBuf| view.library.id_of(view.moved.get(path).unwrap_or(path));
+        self.selected = selected
+            .iter()
+            .filter_map(|path| find(self, path))
+            .collect();
+        self.library_changed(cx);
+        let Some(open) = open else {
+            return;
+        };
+        if let Some(id) = find(self, &open) {
+            if let Some(viewer) = &mut self.viewer {
+                viewer.id = id;
+            }
+        } else if let Some(id) = fallback.and_then(|path| self.library.id_of(&path)) {
+            self.show_in_viewer(id, window, cx);
+        } else {
+            self.close_viewer(window, cx);
+        }
+    }
+
+    pub(super) fn set_roots(
+        &mut self,
+        roots: Vec<Root>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if roots == self.roots {
+            return;
+        }
+        self.roots = roots;
+        if let Some(file) = &self.roots_file
+            && let Err(e) = state::save_roots(file, &self.roots)
+        {
+            self.error = Some(t!("error.remember_folder", error = e).into_owned());
+        }
+        self.loading = self.library.folders.is_empty();
+        self.rescan(false, window, cx);
+    }
+
+    pub(super) fn change_view(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut View)) {
+        change(&mut self.settings.view);
+        self.library_will_change();
+        self.library.set_view(self.settings.view);
+        self.library_changed(cx);
+        self.save_settings();
+    }
+
+    pub(super) fn save_settings(&mut self) {
+        if let Some(file) = &self.settings_file
+            && let Err(e) = self.settings.save(file)
+        {
+            self.error = Some(t!("error.remember_settings", error = e).into_owned());
+        }
     }
 
     fn add_folder(window: &mut Window, cx: &mut Context<Self>) {
@@ -395,22 +855,30 @@ impl MosaicApp {
             let Ok(Ok(Some(paths))) = paths.await else {
                 return;
             };
-            view.update(cx, |view, cx| {
+            view.update_in(cx, |view, window, cx| {
+                let mut roots = view.roots.clone();
                 for path in paths {
-                    if !view.roots.contains(&path) {
-                        view.roots.push(path);
-                    }
+                    state::set_mode(&mut roots, &path, Some(Mode::Always));
                 }
-                if let Some(file) = &view.roots_file
-                    && let Err(e) = model::save_roots(file, &view.roots)
-                {
-                    view.error = Some(t!("error.remember_folder", error = e).into_owned());
-                }
-                view.reload(cx);
+                view.set_roots(roots, window, cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    /// The slider runs from the oldest photo to the newest; at its left
+    /// end nothing is left out.
+    fn set_date_filter(&mut self, position: f32, cx: &mut Context<Self>) {
+        let since = self
+            .library
+            .date_span()
+            .filter(|_| position > 0.)
+            .and_then(|(first, last)| {
+                let days = (last - first).num_days() as f32;
+                first.checked_add_days(chrono::Days::new((days * position).round() as u64))
+            });
+        self.change_filter(cx, |filter| filter.since = since);
     }
 
     fn cell(&self) -> f32 {
@@ -506,6 +974,45 @@ impl MosaicApp {
     fn library_changed(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
         cx.notify();
+        // Filtering and sorting come through here too, and leave the
+        // index as it is.
+        if self.library.revision() == self.indexed {
+            return;
+        }
+        // The index holds the ini files too; once things are quiet it is
+        // written again, or the next start would show them as they were.
+        self.index_task = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(INDEX_DELAY).await;
+            let snapshot = view.update(cx, |view, cx| {
+                view.indexed = view.library.revision();
+                view.index_snapshot(cx)
+            });
+            let Ok(saving) = snapshot else {
+                return;
+            };
+            cx.background_spawn(saving).await;
+        }));
+    }
+
+    /// Ends the work `busy` stood for, and starts what had to wait for it.
+    pub(super) fn end_busy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.busy = false;
+        self.busy_with = SAVING;
+        while !self.busy && !self.pending.is_empty() {
+            let next = self.pending.remove(0);
+            next(self, window, cx);
+        }
+    }
+
+    /// Writes the index as the library is now; to be run off the UI thread.
+    fn index_snapshot(&self, _: &App) -> impl Future<Output = ()> + use<> {
+        let file = self.index_file.clone();
+        let mut folders = self.library.folders.clone();
+        folders.extend(self.foreign.iter().cloned());
+        async move {
+            // Without it the next start is only slower.
+            let _ = mosaic_library::index::save(&file, &folders);
+        }
     }
 
     fn change_filter(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Filter)) {
@@ -600,7 +1107,12 @@ impl MosaicApp {
         self.refresh_picture(window, cx);
     }
 
-    fn change_photos(
+    pub(super) fn report_folder_error(&mut self, (folder, error): &model::FolderError) {
+        let folder = folder.display();
+        self.error = Some(t!("error.save_change", folder = folder, error = error).into_owned());
+    }
+
+    pub(super) fn change_photos(
         &mut self,
         targets: &[PhotoId],
         cx: &mut Context<Self>,
@@ -612,16 +1124,11 @@ impl MosaicApp {
         }
         self.library_will_change();
         self.error = None;
-        for &id in targets {
-            let rotation = self.library.info(id).edits.rotation;
-            if let Err(e) = self
-                .library
-                .update_meta(id, |meta, name| change(meta, name, rotation))
-            {
-                let folder = self.library.folders[id.folder].path.display();
-                self.error = Some(t!("error.save_change", folder = folder, error = e).into_owned());
-                break;
-            }
+        let written = self.library.update_photos(targets, |meta, name, info| {
+            change(meta, name, info.edits.rotation);
+        });
+        if let Err(e) = written {
+            self.report_folder_error(&e);
         }
         self.library_changed(cx);
     }
@@ -631,11 +1138,13 @@ impl MosaicApp {
         self.viewer = Some(Viewer::new(key, id));
         self.end_session(window, cx);
         self.selected = vec![id];
+        self.show_caption(window, cx);
         self.load_viewer_image(window, cx);
         cx.notify();
     }
 
     fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_caption(window, cx);
         if let Some(viewer) = self.viewer.take() {
             for image in viewer.image.into_iter().chain(viewer.previews) {
                 cx.drop_image(image, Some(window));
@@ -709,6 +1218,7 @@ impl MosaicApp {
     }
 
     fn show_in_viewer(&mut self, id: PhotoId, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_caption(window, cx);
         let Some(viewer) = &mut self.viewer else {
             return;
         };
@@ -723,6 +1233,7 @@ impl MosaicApp {
         }
         self.selected = vec![id];
         self.end_session(window, cx);
+        self.show_caption(window, cx);
         self.load_viewer_image(window, cx);
         cx.notify();
     }
@@ -770,6 +1281,19 @@ impl Render for MosaicApp {
                 }
             }))
             .on_action(cx.listener(|view, _: &ToggleStar, _, cx| view.toggle_star(cx)))
+            .on_action(cx.listener(|view, _: &NewAlbum, window, cx| {
+                view.new_album_dialog(window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &Rename, window, cx| view.rename_dialog(window, cx)))
+            .on_action(cx.listener(|view, _: &Delete, window, cx| view.delete_pressed(window, cx)))
+            .on_action(cx.listener(|view, _: &Hide, window, cx| {
+                view.set_hidden(true, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &Unhide, window, cx| {
+                view.set_hidden(false, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ToggleTags, _, cx| view.toggle_tags_panel(cx)))
+            .on_action(cx.listener(|view, _: &SelectAll, _, cx| view.select_all(cx)))
             .on_action(cx.listener(|view, _: &RotateClockwise, window, cx| {
                 view.rotate(1, window, cx);
             }))

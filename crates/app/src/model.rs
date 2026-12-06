@@ -1,16 +1,20 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
-use chrono::{DateTime, Datelike, Days, Local, NaiveDate};
-use mosaic_library::{Edits, Folder, Photo};
-use picasa_format::FolderMeta;
+use chrono::{DateTime, Datelike, Days, Local, NaiveDate, NaiveDateTime};
+use mosaic_library::scan::{Known, Stamp};
+use mosaic_library::{Edits, Folder, Metadata, Photo};
 use picasa_format::folder::UNKNOWN_CONTACT;
+use picasa_format::{Album, FolderMeta};
 use rust_i18n::t;
 
 use crate::i18n;
 
-/// A photo, addressed by position in [`Library::folders`].
+/// A photo, addressed by position in [`Library::folders`]. Positions shift
+/// whenever folders or photos come and go; what must outlive that is kept
+/// as a path and looked up again with [`Library::id_of`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PhotoId {
     pub folder: usize,
@@ -44,7 +48,7 @@ pub enum Key {
     Starred,
     Album(String),
     Person(String),
-    Folder(usize),
+    Folder(PathBuf),
 }
 
 #[derive(Debug, Clone)]
@@ -62,34 +66,123 @@ pub struct Filter {
     pub starred: bool,
     pub faces: bool,
     pub query: String,
+    /// Only photos from this day on.
+    pub since: Option<NaiveDate>,
 }
 
-/// Per-photo facts pulled out of the folder's ini once, so filtering and
-/// drawing never have to search it.
+/// A choice the settings file remembers by a short name.
+macro_rules! choice {
+    ($(#[$doc:meta])* $name:ident { $($variant:ident = $id:literal),+ $(,)? }) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+        pub enum $name {
+            #[default]
+            $($variant),+
+        }
+
+        impl $name {
+            pub const ALL: &[$name] = &[$($name::$variant),+];
+
+            pub fn id(self) -> &'static str {
+                match self {
+                    $($name::$variant => $id),+
+                }
+            }
+
+            pub fn from_id(id: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|choice| choice.id() == id)
+            }
+        }
+    };
+}
+
+choice!(
+    /// How the folders are listed.
+    FolderView {
+        Flat = "flat",
+        Tree = "tree",
+    }
+);
+
+choice!(
+    /// The order of the flat folder list, as in Picasa's View > Folder View.
+    FolderSort {
+        Created = "created",
+        Changed = "changed",
+        Size = "size",
+        Name = "name",
+    }
+);
+
+choice!(
+    /// The order of the photos inside each folder or album.
+    PhotoSort {
+        Name = "name",
+        Date = "date",
+        Size = "size",
+    }
+);
+
+/// How the library is laid out, as opposed to what is left out of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct View {
+    pub folders: FolderView,
+    pub folder_sort: FolderSort,
+    pub reverse: bool,
+    pub photo_sort: PhotoSort,
+    pub show_hidden: bool,
+}
+
+/// Per-photo facts pulled out of the folder's ini and the photo itself
+/// once, so filtering and drawing never have to search them.
 #[derive(Debug, Clone, Default)]
 pub struct PhotoInfo {
     pub starred: bool,
+    pub hidden: bool,
     pub has_faces: bool,
     pub people: Vec<String>,
     pub albums: Vec<String>,
     pub caption: Option<String>,
+    pub tags: Vec<String>,
+    /// When it was taken, or failing that when the file last changed.
+    pub date: NaiveDateTime,
     pub edits: Edits,
     /// Edits taken back with Undo, the last one first in line for Redo.
     pub redo: Vec<picasa_format::Filter>,
     /// What Picasa called each recorded edit, with whether we render it.
     pub edit_names: Vec<(String, bool)>,
     lower_name: String,
+    /// Everything a search looks through, in lower case.
+    haystack: String,
 }
+
+/// A folder whose ini could not be written, and why.
+pub type FolderError = (PathBuf, io::Error);
 
 #[derive(Default)]
 pub struct Library {
+    /// Sorted by path.
     pub folders: Vec<Folder>,
+    by_path: HashMap<PathBuf, usize>,
+    /// The folders the user added, under which the tree view hangs the rest.
+    roots: Vec<PathBuf>,
+    /// Picasa's central contact list.
+    central: BTreeMap<String, String>,
     /// Contact id to name: what the folders' ini files say, overridden by
     /// Picasa's central contact list where that knows the id.
     names: HashMap<String, String>,
     infos: Vec<Vec<PhotoInfo>>,
     filter: Filter,
+    view: View,
+    /// Albums known apart from the folders' ini files, which only list
+    /// the albums that have photos.
+    albums: Vec<Album>,
     pub collections: Vec<Collection>,
+    /// Goes up whenever what the index holds changes.
+    revision: u64,
+    /// The folders changed from here since [`Library::take_written`]: a
+    /// scan that was running meanwhile may have seen them as they were.
+    written: HashSet<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,32 +203,123 @@ impl Row {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SidebarRow {
     Group(Kind, usize),
     Year(i32),
-    Item(usize),
+    Item {
+        collection: usize,
+        depth: usize,
+        /// In the tree view, for a folder with folders inside it: whether
+        /// those are shown.
+        open: Option<bool>,
+    },
+    /// A directory of the tree view that holds folders but no photos.
+    Dir {
+        path: PathBuf,
+        depth: usize,
+        open: bool,
+    },
 }
 
-/// Blocking: run off the UI thread.
-pub fn load(roots: &[PathBuf], picasa_dirs: &[PathBuf]) -> Library {
-    let mut seen = HashSet::new();
+impl SidebarRow {
+    pub fn collection(&self) -> Option<usize> {
+        match self {
+            SidebarRow::Item { collection, .. } => Some(*collection),
+            _ => None,
+        }
+    }
+}
+
+/// Blocking: run off the UI thread. Folders are scanned afresh, except
+/// those of `once` that `known` already has, which are taken from it
+/// whatever has happened in them since.
+pub fn scan_roots(
+    always: &[PathBuf],
+    once: &[PathBuf],
+    excluded: &[PathBuf],
+    known: Vec<Folder>,
+) -> Vec<Folder> {
     let mut folders = Vec::new();
-    for root in roots {
-        for folder in mosaic_library::scan(root) {
-            // Roots may overlap; show each folder once.
-            if seen.insert(folder.path.clone()) {
-                folders.push(folder);
+    let mut scan_once = Vec::new();
+    // What a scan of the folders around them must not look into.
+    let mut settled = excluded.to_vec();
+    for root in once {
+        let kept: Vec<&Folder> = known
+            .iter()
+            .filter(|f| f.path.starts_with(root))
+            .filter(|f| !excluded.iter().any(|e| f.path.starts_with(e)))
+            .collect();
+        if kept.is_empty() {
+            scan_once.push(root);
+        } else {
+            settled.push(root.clone());
+        }
+        folders.extend(kept.into_iter().cloned());
+    }
+    let known: Known = known.into_iter().map(|f| (f.path.clone(), f)).collect();
+    for root in always {
+        folders.extend(mosaic_library::scan::scan_with(root, &known, &settled));
+    }
+    for root in scan_once {
+        folders.extend(mosaic_library::scan::scan_with(root, &known, excluded));
+    }
+    // Roots may overlap; show each folder once.
+    folders.sort_by(|a, b| a.path.cmp(&b.path));
+    folders.dedup_by(|a, b| a.path == b.path);
+    folders
+}
+
+/// Blocking. What became of the directories `dirs` since they were scanned:
+/// each with the folder it now is, or `None` if it holds no photos any more.
+/// `existing` are the paths of all the folders of the library.
+pub fn rescan(
+    dirs: &[PathBuf],
+    known: &Known,
+    existing: &[PathBuf],
+    excluded: &[PathBuf],
+) -> Vec<(PathBuf, Option<Folder>)> {
+    let mut out = Vec::new();
+    for dir in dirs {
+        if excluded.iter().any(|e| dir.starts_with(e)) {
+            continue;
+        }
+        let (folder, children) = mosaic_library::scan::scan_dir(dir, known.get(dir));
+        out.push((dir.clone(), folder));
+        // A directory that is new here was not being watched while it
+        // filled up, so all of it is looked at.
+        for child in children {
+            if !existing.iter().any(|e| e.starts_with(&child)) {
+                let found = mosaic_library::scan::scan_with(&child, known, excluded);
+                out.extend(found.into_iter().map(|f| (f.path.clone(), Some(f))));
+            }
+        }
+        for gone in existing {
+            if gone != dir && gone.starts_with(dir) && !gone.is_dir() {
+                out.push((gone.clone(), None));
             }
         }
     }
+    out
+}
+
+pub fn central_names(picasa_dirs: &[PathBuf]) -> BTreeMap<String, String> {
     let mut central = BTreeMap::new();
     for dir in picasa_dirs {
         if let Ok(xml) = std::fs::read_to_string(dir.join("contacts/contacts.xml")) {
             central.extend(picasa_format::contacts::parse(&xml));
         }
     }
-    Library::new(folders, central)
+    central
+}
+
+/// Blocking: scans `roots` and reads Picasa's contact list.
+#[cfg(test)]
+pub fn load(roots: &[PathBuf], picasa_dirs: &[PathBuf]) -> Library {
+    let folders = scan_roots(roots, &[], &[], Vec::new());
+    let mut library = Library::new(folders, central_names(picasa_dirs));
+    library.set_roots(roots.to_vec());
+    library
 }
 
 /// Where Picasa keeps its data on this machine, if it was ever installed:
@@ -173,22 +357,96 @@ pub fn find_picasa_dirs() -> Vec<PathBuf> {
 
 impl Library {
     pub fn new(folders: Vec<Folder>, central: BTreeMap<String, String>) -> Self {
-        let mut names: HashMap<String, String> = HashMap::new();
+        let mut library = Library {
+            central,
+            ..Library::default()
+        };
+        library.set_folders(folders);
+        library
+    }
+
+    /// Replaces everything a scan found, keeping the filter and the view.
+    pub fn set_folders(&mut self, mut folders: Vec<Folder>) {
+        folders.sort_by(|a, b| a.path.cmp(&b.path));
+        self.names.clear();
         for meta in folders.iter().filter_map(|f| f.meta.as_ref()) {
-            names.extend(meta.contacts());
+            self.names.extend(meta.contacts());
         }
         // The central list is current; a folder's copy can predate a rename.
-        names.extend(central);
-        let infos = folders.iter().map(|f| folder_infos(f, &names)).collect();
-        let mut library = Library {
-            folders,
-            names,
-            infos,
-            filter: Filter::default(),
-            collections: Vec::new(),
-        };
-        library.rebuild();
-        library
+        self.names.extend(self.central.clone());
+        self.infos = folders
+            .iter()
+            .map(|f| folder_infos(f, &self.names))
+            .collect();
+        self.folders = folders;
+        self.revision += 1;
+        self.index_paths();
+        self.rebuild();
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn note_written(&mut self, folder: &Path) {
+        self.revision += 1;
+        self.written.insert(folder.to_owned());
+    }
+
+    pub fn take_written(&mut self) -> Vec<PathBuf> {
+        self.written.drain().collect()
+    }
+
+    fn index_paths(&mut self) {
+        self.by_path = self
+            .folders
+            .iter()
+            .enumerate()
+            .map(|(index, f)| (f.path.clone(), index))
+            .collect();
+    }
+
+    /// Puts each folder in the place of the one with its path, or takes
+    /// that one out. Every [`PhotoId`] handed out before is void after.
+    pub fn apply(&mut self, changes: Vec<(PathBuf, Option<Folder>)>) {
+        for (path, folder) in changes {
+            let at = self.folders.binary_search_by(|f| f.path.cmp(&path));
+            match (at, folder) {
+                (Ok(index), Some(folder)) => {
+                    self.learn_names(&folder);
+                    self.infos[index] = folder_infos(&folder, &self.names);
+                    self.folders[index] = folder;
+                }
+                (Ok(index), None) => {
+                    self.folders.remove(index);
+                    self.infos.remove(index);
+                }
+                (Err(index), Some(folder)) => {
+                    self.learn_names(&folder);
+                    self.infos.insert(index, folder_infos(&folder, &self.names));
+                    self.folders.insert(index, folder);
+                }
+                (Err(_), None) => {}
+            }
+        }
+        self.revision += 1;
+        self.index_paths();
+        self.rebuild();
+    }
+
+    fn learn_names(&mut self, folder: &Folder) {
+        for (id, name) in meta_names(folder) {
+            self.names.entry(id).or_insert(name);
+        }
+    }
+
+    pub fn set_roots(&mut self, roots: Vec<PathBuf>) {
+        self.roots = roots;
+    }
+
+    pub fn set_albums(&mut self, albums: Vec<Album>) {
+        self.albums = albums;
+        self.rebuild();
     }
 
     pub fn photo(&self, id: PhotoId) -> &Photo {
@@ -197,6 +455,21 @@ impl Library {
 
     pub fn info(&self, id: PhotoId) -> &PhotoInfo {
         &self.infos[id.folder][id.photo]
+    }
+
+    pub fn folder_index(&self, path: &Path) -> Option<usize> {
+        self.by_path.get(path).copied()
+    }
+
+    /// The photo at `path`, wherever it is now.
+    pub fn id_of(&self, path: &Path) -> Option<PhotoId> {
+        let folder = self.folder_index(path.parent()?)?;
+        let name = path.file_name()?.to_string_lossy();
+        let photo = self.folders[folder]
+            .photos
+            .binary_search_by(|p| mosaic_library::scan::compare_names(&p.file_name, &name))
+            .ok()?;
+        Some(PhotoId { folder, photo })
     }
 
     pub fn photo_count(&self) -> usize {
@@ -214,8 +487,56 @@ impl Library {
         }
     }
 
+    pub fn set_view(&mut self, view: View) {
+        if self.view != view {
+            self.view = view;
+            self.rebuild();
+        }
+    }
+
     pub fn position(&self, key: &Key) -> Option<usize> {
         self.collections.iter().position(|c| &c.key == key)
+    }
+
+    /// The days of the oldest and the newest photo.
+    pub fn date_span(&self) -> Option<(NaiveDate, NaiveDate)> {
+        let mut dates = self.infos.iter().flatten().map(|info| info.date.date());
+        let first = dates.next()?;
+        Some(dates.fold((first, first), |(low, high), date| {
+            (low.min(date), high.max(date))
+        }))
+    }
+
+    /// Every album there is, with its definition, by name.
+    pub fn album_list(&self) -> Vec<Album> {
+        let mut albums: Vec<Album> = self.album_definitions().into_values().collect();
+        albums.sort_by_key(|a| {
+            (
+                a.name.as_deref().unwrap_or_default().to_lowercase(),
+                a.token.clone(),
+            )
+        });
+        albums
+    }
+
+    pub fn album(&self, token: &str) -> Option<Album> {
+        self.album_definitions().remove(token)
+    }
+
+    /// The app's own list wins: it is where a change made here goes first.
+    fn album_definitions(&self) -> HashMap<String, Album> {
+        let mut found: HashMap<String, Album> = HashMap::new();
+        for album in &self.albums {
+            found.insert(album.token.clone(), album.clone());
+        }
+        for meta in self.folders.iter().filter_map(|f| f.meta.as_ref()) {
+            for album in meta.albums() {
+                if album.name.is_some() {
+                    found.entry(album.token.clone()).or_insert(album);
+                }
+            }
+        }
+        found
     }
 
     /// The ini is re-read from disk first, so nothing written by another
@@ -226,19 +547,104 @@ impl Library {
         id: PhotoId,
         change: impl FnOnce(&mut FolderMeta, &str),
     ) -> io::Result<()> {
-        let folder = &mut self.folders[id.folder];
+        let name = self.photo(id).file_name.clone();
+        let result = self.write_folder(id.folder, |meta, _, _| change(meta, &name));
+        self.rebuild();
+        result
+    }
+
+    /// One read and one write of the ini for each folder, however many of
+    /// its photos change.
+    pub fn update_photos(
+        &mut self,
+        ids: &[PhotoId],
+        change: impl Fn(&mut FolderMeta, &str, &PhotoInfo),
+    ) -> Result<(), FolderError> {
+        let mut by_folder: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for id in ids {
+            by_folder.entry(id.folder).or_default().push(id.photo);
+        }
+        let mut result = Ok(());
+        for (folder, photos) in by_folder {
+            let written = self.write_folder(folder, |meta, folder, infos| {
+                for &photo in &photos {
+                    change(meta, &folder.photos[photo].file_name, &infos[photo]);
+                }
+            });
+            if let Err(e) = written {
+                result = Err((self.folders[folder].path.clone(), e));
+                break;
+            }
+        }
+        self.rebuild();
+        result
+    }
+
+    /// Like [`Library::update_photos`], for what an ini says of the folder
+    /// itself or of its albums.
+    pub fn update_folders(
+        &mut self,
+        folders: &[usize],
+        change: impl Fn(&mut FolderMeta),
+    ) -> Result<(), FolderError> {
+        let mut result = Ok(());
+        for &folder in folders {
+            if let Err(e) = self.write_folder(folder, |meta, _, _| change(meta)) {
+                result = Err((self.folders[folder].path.clone(), e));
+                break;
+            }
+        }
+        self.rebuild();
+        result
+    }
+
+    /// The folders whose ini defines this album.
+    pub fn folders_of_album(&self, token: &str) -> Vec<usize> {
+        let defines = |f: &Folder| {
+            let albums = f.meta.as_ref().map_or_default(FolderMeta::albums);
+            albums.iter().any(|album| album.token == token)
+        };
+        (0..self.folders.len())
+            .filter(|&index| defines(&self.folders[index]))
+            .collect()
+    }
+
+    /// For after a photo's own metadata was rewritten: takes the file as
+    /// it now is for the one that says `embedded`.
+    pub fn photo_rewritten(&mut self, path: &Path, embedded: Metadata) {
+        let Some(id) = self.id_of(path) else {
+            return;
+        };
+        let photo = &mut self.folders[id.folder].photos[id.photo];
+        if let Ok(file) = std::fs::metadata(&photo.path) {
+            photo.modified = file.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            photo.size = file.len();
+        }
+        photo.embedded = Some(embedded);
+        self.infos[id.folder] = folder_infos(&self.folders[id.folder], &self.names);
+        let folder = self.folders[id.folder].path.clone();
+        self.note_written(&folder);
+        self.rebuild();
+    }
+
+    fn write_folder(
+        &mut self,
+        index: usize,
+        change: impl FnOnce(&mut FolderMeta, &Folder, &[PhotoInfo]),
+    ) -> io::Result<()> {
+        let folder = &mut self.folders[index];
         let mut meta = FolderMeta::load(&folder.path)?.unwrap_or_default();
-        change(&mut meta, &folder.photos[id.photo].file_name);
+        change(&mut meta, folder, &self.infos[index]);
         meta.save(&folder.path)?;
         folder.meta = Some(meta);
-        self.names.extend(
-            meta_names(folder)
-                .into_iter()
-                .filter(|(id, _)| !self.names.contains_key(id))
-                .collect::<Vec<_>>(),
-        );
-        self.infos[id.folder] = folder_infos(folder, &self.names);
-        self.rebuild();
+        // So that the next scan sees the file as the one already read.
+        folder.ini = meta_stamp(folder);
+        self.revision += 1;
+        self.written.insert(folder.path.clone());
+        for (id, name) in meta_names(folder) {
+            self.names.entry(id).or_insert(name);
+        }
+        self.infos[index] = folder_infos(folder, &self.names);
         Ok(())
     }
 
@@ -249,35 +655,67 @@ impl Library {
         let loaded = FolderMeta::load(&folder.path);
         for photo in &mut folder.photos {
             if let Ok(meta) = std::fs::metadata(&photo.path) {
-                photo.modified = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                photo.modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
                 photo.size = meta.len();
             }
             photo.original = mosaic_library::save::original_of(&folder.path, &photo.file_name);
         }
         if let Ok(meta) = &loaded {
             folder.meta.clone_from(meta);
+            folder.ini = meta_stamp(folder);
         }
         self.infos[index] = folder_infos(folder, &self.names);
+        let path = folder.path.clone();
+        self.note_written(&path);
         self.rebuild();
         loaded.map(|_| ())
     }
 
+    /// The photos nobody has read yet, with what tells them from a later
+    /// version of the same file.
+    pub fn unread(&self) -> Vec<(PathBuf, Stamp)> {
+        let photos = self.folders.iter().flat_map(|f| &f.photos);
+        photos
+            .filter(|p| p.embedded.is_none())
+            .map(|p| (p.path.clone(), stamp(p)))
+            .collect()
+    }
+
+    /// Takes in what was read from the photos, unless a photo has changed
+    /// since. Positions stay as they are.
+    pub fn set_embedded(&mut self, read: Vec<(PathBuf, Stamp, Metadata)>) {
+        let mut touched = HashSet::new();
+        for (path, read_at, embedded) in read {
+            if let Some(id) = self.id_of(&path) {
+                let photo = &mut self.folders[id.folder].photos[id.photo];
+                if stamp(photo) == read_at {
+                    photo.embedded = Some(embedded);
+                    touched.insert(id.folder);
+                }
+            }
+        }
+        for index in touched {
+            self.infos[index] = folder_infos(&self.folders[index], &self.names);
+            self.revision += 1;
+        }
+        self.rebuild();
+    }
+
     fn passes(&self, id: PhotoId, title_matches: bool, query: &str) -> bool {
         let info = self.info(id);
-        if (self.filter.starred && !info.starred) || (self.filter.faces && !info.has_faces) {
+        if (self.filter.starred && !info.starred)
+            || (self.filter.faces && !info.has_faces)
+            || (info.hidden && !self.view.show_hidden)
+            || self.filter.since.is_some_and(|day| info.date.date() < day)
+        {
             return false;
         }
-        query.is_empty()
-            || title_matches
-            || info.lower_name.contains(query)
-            || info
-                .caption
-                .as_ref()
-                .is_some_and(|c| c.to_lowercase().contains(query))
+        query.is_empty() || title_matches || info.haystack.contains(query)
     }
 
     fn rebuild(&mut self) {
         let query = self.filter.query.trim().to_lowercase();
+        let unfiltered = self.filter == Filter::default();
         let mut candidates = self.albums_and_people();
         candidates.extend(self.folder_collections());
         self.collections = candidates
@@ -286,7 +724,14 @@ impl Library {
                 let title_matches = !query.is_empty() && c.title.to_lowercase().contains(&query);
                 c.photos
                     .retain(|&id| self.passes(id, title_matches, &query));
-                (!c.photos.is_empty()).then_some(c)
+                match self.view.photo_sort {
+                    PhotoSort::Name => {}
+                    PhotoSort::Date => c.photos.sort_by_key(|&id| self.info(id).date),
+                    PhotoSort::Size => c.photos.sort_by_key(|&id| self.photo(id).size),
+                }
+                // An album is still there when nothing is in it.
+                let empty_album = unfiltered && matches!(c.key, Key::Album(_));
+                (!c.photos.is_empty() || empty_album).then_some(c)
             })
             .collect();
     }
@@ -295,9 +740,13 @@ impl Library {
         let all = self.folders.iter().enumerate().flat_map(|(folder, f)| {
             (0..f.photos.len()).map(move |photo| PhotoId { folder, photo })
         });
+        let definitions = self.album_definitions();
         let mut starred = Vec::new();
         let mut albums: HashMap<&str, Vec<PhotoId>> = HashMap::new();
         let mut people: HashMap<&str, Vec<PhotoId>> = HashMap::new();
+        for token in definitions.keys() {
+            albums.entry(token).or_default();
+        }
         for id in all {
             let info = self.info(id);
             if info.starred {
@@ -314,25 +763,12 @@ impl Library {
             }
         }
 
-        let mut album_meta: HashMap<String, (String, Option<NaiveDate>)> = HashMap::new();
-        for meta in self.folders.iter().filter_map(|f| f.meta.as_ref()) {
-            for album in meta.albums() {
-                let date = album
-                    .date
-                    .as_deref()
-                    .and_then(|d| d.get(..10)?.parse::<NaiveDate>().ok());
-                if let Some(name) = album.name {
-                    album_meta.entry(album.token).or_insert((name, date));
-                }
-            }
-        }
-
-        let collection = |key, kind, title, date, photos| Collection {
+        let collection = |key, kind, title, date, description, photos| Collection {
             key,
             kind,
             title,
             date,
-            description: String::new(),
+            description,
             photos,
         };
         let mut out = vec![collection(
@@ -340,6 +776,7 @@ impl Library {
             Kind::Album,
             t!("collection.starred").into_owned(),
             None,
+            String::new(),
             starred,
         )];
 
@@ -347,18 +784,28 @@ impl Library {
         let mut sorted: BTreeMap<(String, &str), Vec<PhotoId>> = BTreeMap::new();
         for (token, photos) in albums {
             // An album whose definition is missing is still worth showing.
-            let name = album_meta
+            let name = definitions
                 .get(token)
-                .map_or(&*untitled, |(n, _)| n.as_str());
+                .and_then(|album| album.name.as_deref())
+                .unwrap_or(&untitled);
             sorted.insert((name.to_lowercase(), token), photos);
         }
         for ((_, token), photos) in sorted {
-            let (name, date) = album_meta
-                .get(token)
-                .cloned()
-                .unwrap_or_else(|| (untitled.to_string(), None));
-            let key = Key::Album(token.to_owned());
-            out.push(collection(key, Kind::Album, name, date, photos));
+            let album = definitions.get(token);
+            let name = album.and_then(|a| a.name.clone());
+            let date = album
+                .and_then(|a| a.date.as_deref())
+                .and_then(|d| d.get(..10)?.parse::<NaiveDate>().ok());
+            out.push(collection(
+                Key::Album(token.to_owned()),
+                Kind::Album,
+                name.unwrap_or_else(|| untitled.to_string()),
+                date,
+                album
+                    .and_then(|a| a.description.clone())
+                    .unwrap_or_default(),
+                photos,
+            ));
         }
 
         // One entry per name: Picasa gave the same person a new id whenever
@@ -367,32 +814,56 @@ impl Library {
         sorted.sort_by_key(|(name, _)| (name.to_lowercase(), *name));
         for (name, photos) in sorted {
             let key = Key::Person(name.to_owned());
-            out.push(collection(key, Kind::Person, name.to_owned(), None, photos));
+            out.push(collection(
+                key,
+                Kind::Person,
+                name.to_owned(),
+                None,
+                String::new(),
+                photos,
+            ));
         }
         out
     }
 
-    /// Newest first, as Picasa lists them.
+    /// In the order the view asks for; by creation date, newest first, is
+    /// how Picasa lists them unless told otherwise.
     fn folder_collections(&self) -> Vec<Collection> {
-        let mut order: Vec<(usize, Option<NaiveDate>)> = self
-            .folders
-            .iter()
-            .enumerate()
-            .map(|(i, f)| (i, folder_date(f)))
+        let mut order: Vec<usize> = (0..self.folders.len()).collect();
+        let dates: Vec<Option<NaiveDate>> = (0..self.folders.len())
+            .map(|index| self.folder_date(index))
             .collect();
-        order.sort_by(|a, b| {
-            b.1.cmp(&a.1)
-                .then_with(|| self.folders[a.0].path.cmp(&self.folders[b.0].path))
-        });
+        // The tree lists a directory's folders under it, so by path.
+        if self.view.folders == FolderView::Flat {
+            match self.view.folder_sort {
+                FolderSort::Created => order.sort_by(|&a, &b| dates[b].cmp(&dates[a])),
+                FolderSort::Changed => {
+                    let changed =
+                        |i: usize| self.folders[i].photos.iter().map(|p| p.modified).max();
+                    order.sort_by_key(|&i| std::cmp::Reverse(changed(i)));
+                }
+                FolderSort::Size => {
+                    let bytes =
+                        |i: usize| self.folders[i].photos.iter().map(|p| p.size).sum::<u64>();
+                    order.sort_by_key(|&i| std::cmp::Reverse(bytes(i)));
+                }
+                FolderSort::Name => {
+                    order.sort_by_key(|&i| self.folders[i].display_name().to_lowercase());
+                }
+            }
+            if self.view.reverse {
+                order.reverse();
+            }
+        }
         order
             .into_iter()
-            .map(|(index, date)| {
+            .map(|index| {
                 let folder = &self.folders[index];
                 Collection {
-                    key: Key::Folder(index),
+                    key: Key::Folder(folder.path.clone()),
                     kind: Kind::Folder,
                     title: folder.display_name(),
-                    date,
+                    date: dates[index],
                     description: folder
                         .meta
                         .as_ref()
@@ -410,8 +881,24 @@ impl Library {
             .collect()
     }
 
-    /// `collapsed` is indexed like [`Kind::ALL`].
-    pub fn sidebar_rows(&self, collapsed: [bool; 3]) -> Vec<SidebarRow> {
+    fn folder_date(&self, index: usize) -> Option<NaiveDate> {
+        let recorded = self.folders[index]
+            .meta
+            .as_ref()
+            .and_then(|m| m.doc.section("Picasa")?.get("date"))
+            .and_then(|d| d.trim().parse::<f64>().ok())
+            .and_then(ole_date);
+        // Else its oldest photo: editing a photo makes it look newer than
+        // the event, never older.
+        recorded.or_else(|| {
+            let oldest = self.infos[index].iter().map(|info| info.date).min()?;
+            Some(oldest.date())
+        })
+    }
+
+    /// `collapsed` is indexed like [`Kind::ALL`]; `closed` are the
+    /// directories of the tree view whose contents are not shown.
+    pub fn sidebar_rows(&self, collapsed: [bool; 3], closed: &HashSet<PathBuf>) -> Vec<SidebarRow> {
         let mut rows = Vec::new();
         for (group, kind) in Kind::ALL.into_iter().enumerate() {
             let members: Vec<usize> = (0..self.collections.len())
@@ -424,19 +911,80 @@ impl Library {
             if collapsed[group] {
                 continue;
             }
+            if kind == Kind::Folder && self.view.folders == FolderView::Tree {
+                self.tree_rows(&members, closed, &mut rows);
+                continue;
+            }
+            let by_year = kind == Kind::Folder && self.view.folder_sort == FolderSort::Created;
             let mut year = None;
-            for index in members {
-                let this_year = self.collections[index].date.map(|d| d.year());
-                if kind == Kind::Folder && this_year != year {
+            for collection in members {
+                let this_year = self.collections[collection].date.map(|d| d.year());
+                if by_year && this_year != year {
                     year = this_year;
                     if let Some(year) = year {
                         rows.push(SidebarRow::Year(year));
                     }
                 }
-                rows.push(SidebarRow::Item(index));
+                rows.push(SidebarRow::Item {
+                    collection,
+                    depth: 0,
+                    open: None,
+                });
             }
         }
         rows
+    }
+
+    /// The folders (which come sorted by path) under the directories that
+    /// lead to them from the folder the user added.
+    fn tree_rows(&self, members: &[usize], closed: &HashSet<PathBuf>, rows: &mut Vec<SidebarRow>) {
+        let path_of = |collection: usize| match &self.collections[collection].key {
+            Key::Folder(path) => path.as_path(),
+            _ => Path::new(""),
+        };
+        // The directories on the way to the row being added.
+        let mut trail: Vec<&Path> = Vec::new();
+        for (at, &collection) in members.iter().enumerate() {
+            let path = path_of(collection);
+            let root = self
+                .roots
+                .iter()
+                .filter(|root| path.starts_with(root))
+                .max_by_key(|root| root.as_os_str().len())
+                .map_or(path, PathBuf::as_path);
+            let mut chain: Vec<&Path> = path
+                .ancestors()
+                .take_while(|a| a.starts_with(root))
+                .collect();
+            chain.reverse();
+            let shared = trail.iter().zip(&chain).take_while(|(a, b)| a == b).count();
+            trail.truncate(shared);
+            for step in &chain[shared..] {
+                let depth = trail.len();
+                let shown = !trail.iter().any(|dir| closed.contains(*dir));
+                trail.push(step);
+                if !shown {
+                    continue;
+                }
+                let open = !closed.contains(*step);
+                if *step == path {
+                    let parent = members
+                        .get(at + 1)
+                        .is_some_and(|&next| path_of(next).starts_with(path));
+                    rows.push(SidebarRow::Item {
+                        collection,
+                        depth,
+                        open: parent.then_some(open),
+                    });
+                } else {
+                    rows.push(SidebarRow::Dir {
+                        path: step.to_path_buf(),
+                        depth,
+                        open,
+                    });
+                }
+            }
+        }
     }
 
     pub fn lightbox_rows(&self, columns: usize) -> Vec<Row> {
@@ -459,100 +1007,107 @@ impl Library {
     }
 }
 
+fn stamp(photo: &Photo) -> Stamp {
+    Stamp {
+        modified: photo.modified,
+        size: photo.size,
+    }
+}
+
+fn meta_stamp(folder: &Folder) -> Option<Stamp> {
+    let file = std::fs::metadata(folder.meta.as_ref()?.path.as_ref()?).ok()?;
+    Some(Stamp {
+        modified: file.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+        size: file.len(),
+    })
+}
+
 fn meta_names(folder: &Folder) -> BTreeMap<String, String> {
     folder.meta.as_ref().map_or_default(FolderMeta::contacts)
 }
 
 fn folder_infos(folder: &Folder, names: &HashMap<String, String>) -> Vec<PhotoInfo> {
-    let Some(meta) = &folder.meta else {
-        return folder
-            .photos
-            .iter()
-            .map(|p| PhotoInfo {
-                lower_name: p.file_name.to_lowercase(),
-                ..PhotoInfo::default()
-            })
-            .collect();
-    };
     // Picasa ran on case-insensitive file systems: match names that way.
-    let by_name: HashMap<String, _> = meta
-        .images()
-        .map(|image| (image.file_name().to_lowercase(), image))
-        .collect();
+    let by_name: HashMap<String, _> = folder.meta.as_ref().map_or_default(|meta| {
+        meta.images()
+            .map(|image| (image.file_name().to_lowercase(), image))
+            .collect()
+    });
     folder
         .photos
         .iter()
         .map(|photo| {
             let lower_name = photo.file_name.to_lowercase();
-            let Some(image) = by_name.get(&lower_name) else {
-                return PhotoInfo {
-                    lower_name,
-                    ..PhotoInfo::default()
-                };
+            let embedded = photo.embedded.as_ref();
+            let mut info = PhotoInfo {
+                caption: embedded.and_then(|e| e.caption.clone()),
+                tags: embedded.map_or_default(|e| e.tags.clone()),
+                date: embedded
+                    .and_then(|e| e.taken)
+                    .unwrap_or_else(|| DateTime::<Local>::from(photo.modified).naive_local()),
+                ..PhotoInfo::default()
             };
-            let faces = image.faces();
-            let mut edit_names = Vec::new();
-            if image.rotation() != 0 {
-                edit_names.push((t!("edit.rotate").into_owned(), true));
+            if let Some(image) = by_name.get(&lower_name) {
+                read_record(&mut info, *image, names);
             }
-            for filter in image.filters() {
-                // An edit we have no name for is shown as Picasa stored it.
-                let name = i18n::lookup(&format!("edit.{}", filter.name))
-                    .unwrap_or_else(|| filter.name.clone());
-                edit_names.push((name, mosaic_library::render::draws(&filter.name)));
+            let mut haystack = lower_name.clone();
+            let texts = info.caption.iter().chain(&info.tags).chain(&info.people);
+            for text in texts {
+                haystack.push('\n');
+                haystack.push_str(&text.to_lowercase());
             }
-            if image.has_text() {
-                edit_names.push((t!("edit.text").into_owned(), !image.text().is_empty()));
-            }
-            // A face whose contact has no name anywhere is left out, like the
-            // ones Picasa detected but nobody named.
-            let mut people: Vec<String> = Vec::new();
-            for face in &faces {
-                if face.contact_id != UNKNOWN_CONTACT
-                    && let Some(name) = names.get(&face.contact_id)
-                    && !people.contains(name)
-                {
-                    people.push(name.clone());
-                }
-            }
-            PhotoInfo {
-                starred: image.starred(),
-                has_faces: !faces.is_empty(),
-                people,
-                albums: image
-                    .album_tokens()
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect(),
-                caption: image.caption().filter(|c| !c.is_empty()).map(str::to_owned),
-                edits: Edits::from_meta(image),
-                redo: image.redo(),
-                edit_names,
-                lower_name,
-            }
+            info.lower_name = lower_name;
+            info.haystack = haystack;
+            info
         })
         .collect()
 }
 
-fn folder_date(folder: &Folder) -> Option<NaiveDate> {
-    let recorded = folder
-        .meta
-        .as_ref()
-        .and_then(|m| m.doc.section("Picasa")?.get("date"))
-        .and_then(|d| d.trim().parse::<f64>().ok())
-        .and_then(ole_date);
-    recorded
-        .or_else(|| {
-            let first = folder.photos.first()?;
-            let taken = mosaic_library::metadata::read(&first.path).ok()?.taken?;
-            Some(taken.date())
-        })
-        // Else the oldest file: editing a photo makes it look newer than
-        // the event, never older.
-        .or_else(|| {
-            let oldest = folder.photos.iter().map(|p| p.modified).min()?;
-            Some(DateTime::<Local>::from(oldest).date_naive())
-        })
+/// What the folder's ini says about one photo.
+fn read_record(
+    info: &mut PhotoInfo,
+    image: picasa_format::ImageMeta<'_>,
+    names: &HashMap<String, String>,
+) {
+    let faces = image.faces();
+    if image.rotation() != 0 {
+        info.edit_names.push((t!("edit.rotate").into_owned(), true));
+    }
+    for filter in image.filters() {
+        // An edit we have no name for is shown as Picasa stored it.
+        let name =
+            i18n::lookup(&format!("edit.{}", filter.name)).unwrap_or_else(|| filter.name.clone());
+        info.edit_names
+            .push((name, mosaic_library::render::draws(&filter.name)));
+    }
+    if image.has_text() {
+        info.edit_names
+            .push((t!("edit.text").into_owned(), !image.text().is_empty()));
+    }
+    // A face whose contact has no name anywhere is left out, like the
+    // ones Picasa detected but nobody named.
+    for face in &faces {
+        if face.contact_id != UNKNOWN_CONTACT
+            && let Some(name) = names.get(&face.contact_id)
+            && !info.people.contains(name)
+        {
+            info.people.push(name.clone());
+        }
+    }
+    info.starred = image.starred();
+    info.hidden = image.hidden();
+    info.has_faces = !faces.is_empty();
+    info.albums = image
+        .album_tokens()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    // Only files that cannot hold a caption have it here.
+    if info.caption.is_none() {
+        info.caption = image.caption().filter(|c| !c.is_empty()).map(str::to_owned);
+    }
+    info.edits = Edits::from_meta(&image);
+    info.redo = image.redo();
 }
 
 /// Picasa stores dates as days since 30 December 1899 (the OLE convention).
@@ -592,27 +1147,6 @@ pub fn format_size(bytes: u64) -> String {
             t!("size.mb", n = n.replace('.', &t!("number.decimal"))).into_owned()
         }
     }
-}
-
-/// Where the app remembers which folders it shows, one path per line.
-pub fn load_roots(file: &Path) -> Vec<PathBuf> {
-    let text = std::fs::read_to_string(file).unwrap_or_default();
-    text.lines()
-        .filter(|l| !l.is_empty())
-        .map(PathBuf::from)
-        .collect()
-}
-
-pub fn save_roots(file: &Path, roots: &[PathBuf]) -> io::Result<()> {
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut text = String::new();
-    for root in roots {
-        text.push_str(&root.to_string_lossy());
-        text.push('\n');
-    }
-    std::fs::write(file, text)
 }
 
 #[cfg(test)]
@@ -696,7 +1230,7 @@ pub(crate) mod tests {
                 }
             ]
         );
-        let sidebar = library.sidebar_rows([false, true, false]);
+        let sidebar = library.sidebar_rows([false, true, false], &HashSet::new());
         assert_eq!(sidebar[0], SidebarRow::Group(Kind::Album, 2));
         assert_eq!(sidebar[3], SidebarRow::Group(Kind::Person, 1));
         assert_eq!(sidebar[4], SidebarRow::Group(Kind::Folder, 2));
@@ -788,6 +1322,33 @@ pub(crate) mod tests {
         let start = std::time::Instant::now();
         let mut library = load(&[tree], &find_picasa_dirs());
         let loaded = start.elapsed();
+        let start = std::time::Instant::now();
+        let unread = library.unread();
+        let paths: Vec<PathBuf> = unread.iter().map(|(path, _)| path.clone()).collect();
+        let read = mosaic_library::scan::read_embedded(&paths);
+        library.set_embedded(
+            unread
+                .into_iter()
+                .zip(read)
+                .filter_map(|((path, stamp), embedded)| Some((path, stamp, embedded?)))
+                .collect(),
+        );
+        eprintln!("photos read in {:.2?}", start.elapsed());
+        let index = std::env::temp_dir().join(format!("mosaic-index-{}", std::process::id()));
+        let start = std::time::Instant::now();
+        mosaic_library::index::save(&index, &library.folders).unwrap();
+        let saved = start.elapsed();
+        let start = std::time::Instant::now();
+        let folders = mosaic_library::index::load(&index);
+        let read = start.elapsed();
+        let start = std::time::Instant::now();
+        let again = Library::new(folders, BTreeMap::new());
+        eprintln!(
+            "index: saved in {saved:.2?}, read in {read:.2?}, library built in {:.2?}",
+            start.elapsed()
+        );
+        assert_eq!(again.photo_count(), library.photo_count());
+        std::fs::remove_file(index).unwrap();
         let count = |kind| {
             library
                 .collections
@@ -809,18 +1370,256 @@ pub(crate) mod tests {
         });
         eprintln!("filtered in {:.2?}", start.elapsed());
         let rows = library.lightbox_rows(6).len();
-        let sidebar = library.sidebar_rows([false; 3]).len();
+        let sidebar = library.sidebar_rows([false; 3], &HashSet::new()).len();
         eprintln!("{rows} thumbnail rows, {sidebar} list rows");
     }
 
+    fn folder_titles(library: &Library) -> Vec<&str> {
+        library
+            .collections
+            .iter()
+            .filter(|c| c.kind == Kind::Folder)
+            .map(|c| c.title.as_str())
+            .collect()
+    }
+
+    fn file_names(library: &Library, collection: &Collection) -> Vec<String> {
+        collection
+            .photos
+            .iter()
+            .map(|&id| library.photo(id).file_name.clone())
+            .collect()
+    }
+
     #[test]
-    fn roots_file_round_trips() {
-        let dir = temp_dir("roots");
-        let file = dir.join("nested/folders.txt");
-        assert_eq!(load_roots(&file), Vec::<PathBuf>::new());
-        let roots = vec![PathBuf::from("/photos/a b"), PathBuf::from("/more")];
-        save_roots(&file, &roots).unwrap();
-        assert_eq!(load_roots(&file), roots);
+    fn sort_orders_and_the_tree() {
+        let dir = temp_dir("sort");
+        let mut library = sample_library(&dir);
+        // More in one photo, and a folder two levels down with nothing between.
+        image::RgbImage::from_fn(64, 48, |x, y| {
+            let shade = |n: u32| u8::try_from(n).unwrap_or(255);
+            image::Rgb([shade(x * 4), shade(y * 5), 9])
+        })
+        .save(dir.join("altres/gat.jpg"))
+        .unwrap();
+        for name in ["zebra.jpg", "abella.jpg"] {
+            image::RgbImage::new(8, 8)
+                .save_with_format(dir.join("estiu").join(name), image::ImageFormat::Jpeg)
+                .unwrap();
+        }
+        std::fs::create_dir_all(dir.join("estiu/dies/primer")).unwrap();
+        image::RgbImage::new(8, 8)
+            .save(dir.join("estiu/dies/primer/p.jpg"))
+            .unwrap();
+        library.set_folders(scan_roots(std::slice::from_ref(&dir), &[], &[], Vec::new()));
+        library.set_roots(vec![dir.clone()]);
+        assert_eq!(library.photo_count(), 7);
+
+        let view = |change: fn(&mut View)| {
+            let mut view = View::default();
+            change(&mut view);
+            view
+        };
+        // Newest first: the two without a recorded date are from today.
+        assert_eq!(folder_titles(&library), ["altres", "primer", "Estiu 2011"]);
+        library.set_view(view(|v| v.folder_sort = FolderSort::Name));
+        assert_eq!(folder_titles(&library), ["altres", "Estiu 2011", "primer"]);
+        library.set_view(view(|v| {
+            v.folder_sort = FolderSort::Name;
+            v.reverse = true;
+        }));
+        assert_eq!(folder_titles(&library), ["primer", "Estiu 2011", "altres"]);
+        library.set_view(view(|v| v.folder_sort = FolderSort::Size));
+        assert_eq!(folder_titles(&library)[0], "Estiu 2011");
+
+        library.set_view(view(|v| v.photo_sort = PhotoSort::Size));
+        let estiu = library.collections.last().unwrap();
+        let names = file_names(&library, estiu);
+        assert!(names[..2].contains(&"abella.jpg".to_owned()), "{names:?}");
+        assert!(names[2..].contains(&"platja.jpg".to_owned()), "{names:?}");
+
+        library.set_view(view(|v| v.folders = FolderView::Tree));
+        assert_eq!(folder_titles(&library), ["altres", "Estiu 2011", "primer"]);
+        let rows = |library: &Library, closed: &[PathBuf]| {
+            let closed = closed.iter().cloned().collect();
+            let rows = library.sidebar_rows([true, true, false], &closed);
+            let start = rows
+                .iter()
+                .position(|row| matches!(row, SidebarRow::Group(Kind::Folder, _)))
+                .unwrap();
+            rows[start + 1..].to_vec()
+        };
+        let first_folder = library.position(&Key::Folder(dir.join("altres"))).unwrap();
+        let item = |collection: usize, depth: usize, open: Option<bool>| SidebarRow::Item {
+            collection,
+            depth,
+            open,
+        };
+        let dir_row =
+            |path: PathBuf, depth: usize, open: bool| SidebarRow::Dir { path, depth, open };
+        assert_eq!(
+            rows(&library, &[]),
+            [
+                dir_row(dir.clone(), 0, true),
+                item(first_folder, 1, None),
+                item(first_folder + 1, 1, Some(true)),
+                dir_row(dir.join("estiu/dies"), 2, true),
+                item(first_folder + 2, 3, None),
+            ]
+        );
+        assert_eq!(
+            rows(&library, &[dir.join("estiu")]),
+            [
+                dir_row(dir.clone(), 0, true),
+                item(first_folder, 1, None),
+                item(first_folder + 1, 1, Some(false)),
+            ]
+        );
+        assert_eq!(
+            rows(&library, std::slice::from_ref(&dir)),
+            [dir_row(dir.clone(), 0, false)]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn tags_people_dates_and_hidden_photos() {
+        let dir = temp_dir("search");
+        let mut library = sample_library(&dir);
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let read: Vec<_> = [
+            ("estiu/IMG_0001.JPG", day(2011, 7, 1), vec!["Montgó"]),
+            ("estiu/IMG_0002.JPG", day(2011, 7, 9), vec![]),
+            ("estiu/platja.jpg", day(2012, 1, 5), vec!["mar", "sorra"]),
+        ]
+        .into_iter()
+        .map(|(file, taken, tags)| {
+            let id = library.id_of(&dir.join(file)).unwrap();
+            let embedded = Metadata {
+                taken: taken.and_hms_opt(12, 0, 0),
+                caption: None,
+                tags: tags.into_iter().map(str::to_owned).collect(),
+            };
+            (dir.join(file), stamp(library.photo(id)), embedded)
+        })
+        .collect();
+        assert_eq!(library.unread().len(), 4);
+        library.set_embedded(read);
+        assert_eq!(library.unread().len(), 1);
+        assert_eq!(library.date_span().unwrap().0, day(2011, 7, 1));
+
+        let search = |library: &mut Library, query: &str| {
+            library.set_filter(Filter {
+                query: query.into(),
+                ..Filter::default()
+            });
+            let folders = library
+                .collections
+                .iter()
+                .filter(|c| c.kind == Kind::Folder);
+            folders
+                .flat_map(|c| file_names(library, c))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(search(&mut library, "montgó"), ["IMG_0001.JPG"]);
+        assert_eq!(search(&mut library, "sorra"), ["platja.jpg"]);
+        assert_eq!(search(&mut library, "maria"), ["IMG_0001.JPG"]);
+        assert_eq!(search(&mut library, "a la platja"), ["platja.jpg"]);
+
+        library.set_filter(Filter {
+            since: Some(day(2011, 7, 5)),
+            ..Filter::default()
+        });
+        let estiu = library.position(&Key::Folder(dir.join("estiu"))).unwrap();
+        assert_eq!(
+            file_names(&library, &library.collections[estiu]),
+            ["IMG_0002.JPG", "platja.jpg"]
+        );
+        library.set_filter(Filter::default());
+
+        library.set_view(View {
+            photo_sort: PhotoSort::Date,
+            ..View::default()
+        });
+        let platja = library.id_of(&dir.join("estiu/platja.jpg")).unwrap();
+        library
+            .update_photos(&[platja], |meta, name, _| meta.set_hidden(name, true))
+            .unwrap();
+        assert!(library.info(platja).hidden);
+        let estiu = library.position(&Key::Folder(dir.join("estiu"))).unwrap();
+        assert_eq!(library.collections[estiu].photos.len(), 2);
+        library.set_view(View {
+            show_hidden: true,
+            ..View::default()
+        });
+        assert_eq!(library.collections[estiu].photos.len(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn folders_come_and_go_and_albums_may_be_empty() {
+        let dir = temp_dir("apply");
+        let mut library = sample_library(&dir);
+        library.set_albums(vec![Album {
+            token: "buit".into(),
+            name: Some("Album buit".into()),
+            date: Some("2020-02-03T10:00:00+01:00".into()),
+            description: Some("Res encara".into()),
+        }]);
+        let albums: Vec<_> = library
+            .collections
+            .iter()
+            .filter(|c| c.kind == Kind::Album)
+            .map(|c| (c.title.as_str(), c.photos.len()))
+            .collect();
+        assert_eq!(
+            albums,
+            [
+                ("Starred Photos", 1),
+                ("Album buit", 0),
+                ("Millors fotos", 1)
+            ]
+        );
+        let empty = &library.collections[1];
+        assert_eq!(empty.date, NaiveDate::from_ymd_opt(2020, 2, 3));
+        assert_eq!(empty.description, "Res encara");
+        assert_eq!(library.album_list().len(), 2);
+        // Nothing in it matches a search.
+        library.set_filter(Filter {
+            starred: true,
+            ..Filter::default()
+        });
+        assert!(library.position(&Key::Album("buit".into())).is_none());
+        library.set_filter(Filter::default());
+
+        // A photo appears in one folder, another folder goes, a third comes.
+        image::RgbImage::new(8, 8)
+            .save(dir.join("estiu/nova.jpg"))
+            .unwrap();
+        std::fs::remove_dir_all(dir.join("altres")).unwrap();
+        std::fs::create_dir_all(dir.join("hivern/neu")).unwrap();
+        image::RgbImage::new(8, 8)
+            .save(dir.join("hivern/neu/n.jpg"))
+            .unwrap();
+        let known: Known = library
+            .folders
+            .iter()
+            .map(|f| (f.path.clone(), f.clone()))
+            .collect();
+        let existing: Vec<PathBuf> = library.folders.iter().map(|f| f.path.clone()).collect();
+        let changes = rescan(&[dir.join("estiu"), dir.clone()], &known, &existing, &[]);
+        library.apply(changes);
+        let paths: Vec<_> = library.folders.iter().map(|f| f.path.clone()).collect();
+        assert_eq!(paths, [dir.join("estiu"), dir.join("hivern/neu")]);
+        let nova = library.id_of(&dir.join("estiu/nova.jpg")).unwrap();
+        assert_eq!(library.photo(nova).file_name, "nova.jpg");
+        assert!(
+            library
+                .info(library.id_of(&dir.join("estiu/IMG_0001.JPG")).unwrap())
+                .starred
+        );
+        assert_eq!(library.id_of(&dir.join("altres/gat.jpg")), None);
+        assert_eq!(library.photo_count(), 5);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

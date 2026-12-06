@@ -30,6 +30,7 @@ pub struct Album {
     pub name: Option<String>,
     /// As written by Picasa, e.g. `2011-08-02T18:21:07+02:00`.
     pub date: Option<String>,
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,7 +40,7 @@ pub struct Face {
     pub contact_id: String,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FolderMeta {
     /// The underlying document. Everything, including keys this crate does
     /// not understand, is reachable (and preserved) through it.
@@ -136,6 +137,7 @@ impl FolderMeta {
                     token: token.to_owned(),
                     name: s.get("name").map(str::to_owned),
                     date: s.get("date").map(str::to_owned),
+                    description: s.get("description").map(str::to_owned),
                 })
             })
             .collect()
@@ -158,6 +160,109 @@ impl FolderMeta {
                 (!name.is_empty()).then(|| (id.to_owned(), name.to_owned()))
             })
             .collect()
+    }
+
+    /// Writes the album's definition, which Picasa repeats in every folder
+    /// holding one of its photos.
+    pub fn set_album(&mut self, album: &Album) {
+        let section = self
+            .doc
+            .section_or_insert(&format!("{ALBUM_PREFIX}{}", album.token));
+        section.set("token", &album.token);
+        for (key, value) in [
+            ("name", &album.name),
+            ("date", &album.date),
+            ("description", &album.description),
+        ] {
+            match value.as_deref().filter(|v| !v.is_empty()) {
+                Some(value) => section.set(key, value),
+                None => drop(section.remove(key)),
+            }
+        }
+    }
+
+    /// Takes the album's definition out, and every photo out of the album.
+    pub fn remove_album(&mut self, token: &str) {
+        self.doc.remove_section(&format!("{ALBUM_PREFIX}{token}"));
+        let members: Vec<String> = self
+            .images()
+            .filter(|image| image.album_tokens().contains(&token))
+            .map(|image| image.file_name().to_owned())
+            .collect();
+        for name in members {
+            self.set_in_album(&name, token, false);
+        }
+    }
+
+    /// The definition goes once the album's last photo here has left it.
+    pub fn set_in_album(&mut self, file_name: &str, token: &str, member: bool) {
+        let mut tokens: Vec<String> = self.image(file_name).map_or_default(|image| {
+            image
+                .album_tokens()
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        });
+        tokens.retain(|t| t != token);
+        if member {
+            tokens.push(token.to_owned());
+        }
+        let value = tokens.join(",");
+        self.set_key(file_name, "albums", (!tokens.is_empty()).then_some(&*value));
+        if !member && !self.images().any(|i| i.album_tokens().contains(&token)) {
+            self.doc.remove_section(&format!("{ALBUM_PREFIX}{token}"));
+        }
+    }
+
+    pub fn set_hidden(&mut self, file_name: &str, hidden: bool) {
+        self.set_key(file_name, "hidden", hidden.then_some("yes"));
+    }
+
+    /// For files that cannot carry a caption inside them.
+    pub fn set_caption(&mut self, file_name: &str, caption: Option<&str>) {
+        self.set_key(file_name, "caption", caption.filter(|c| !c.is_empty()));
+    }
+
+    /// Everything recorded about a photo, taken out of this folder so it can
+    /// follow the photo elsewhere.
+    pub fn take_image(&mut self, file_name: &str) -> Option<Section> {
+        let name = self.image(file_name)?.file_name().to_owned();
+        self.doc.take_section(&name)
+    }
+
+    /// Along with the record come the definitions it refers to: its albums
+    /// and the names of the people in it, as `from` has them.
+    pub fn put_image(&mut self, file_name: &str, record: Section, from: &FolderMeta) {
+        if let Some(stale) = self.image(file_name).map(|i| i.file_name().to_owned()) {
+            self.doc.remove_section(&stale);
+        }
+        let image = ImageMeta { section: &record };
+        for token in image.album_tokens() {
+            let name = format!("{ALBUM_PREFIX}{token}");
+            if self.doc.section(&name).is_none()
+                && let Some(album) = from.doc.section(&name)
+            {
+                self.doc.put_section(album.clone());
+            }
+        }
+        for face in image.faces() {
+            for contacts in ["Contacts", "Contacts2"] {
+                if let Some(value) = from
+                    .doc
+                    .section(contacts)
+                    .and_then(|s| s.get(&face.contact_id))
+                    && self
+                        .doc
+                        .section(contacts)
+                        .is_none_or(|s| s.get(&face.contact_id).is_none())
+                {
+                    self.doc
+                        .section_or_insert(contacts)
+                        .set(&face.contact_id, value);
+                }
+            }
+        }
+        self.doc.put_section(record.renamed(file_name));
     }
 
     pub fn set_starred(&mut self, file_name: &str, starred: bool) {

@@ -15,6 +15,7 @@
 use std::fmt::Write as _;
 use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use image::codecs::jpeg::JpegEncoder;
@@ -36,7 +37,17 @@ const SAVING_KEY: &str = "mosaic_saving";
 const FIRST: &str = "first";
 const AGAIN: &str = "again";
 
-fn originals_dir(dir: &Path) -> PathBuf {
+/// Held while a save's mark is being acted on. A folder is scanned, and so
+/// recovered, whenever something changes in it, which a save itself causes:
+/// without this a save still under way would be taken for one cut short.
+static IN_STEPS: Mutex<()> = Mutex::new(());
+
+fn in_steps() -> MutexGuard<'static, ()> {
+    // The lock guards files, which a panic elsewhere leaves no worse.
+    IN_STEPS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn originals_dir(dir: &Path) -> PathBuf {
     dir.join(ORIGINALS_DIRS[0])
 }
 
@@ -60,7 +71,7 @@ fn clear_edits(meta: &mut FolderMeta, section: &str) {
 
 /// Writes the originals' ini; one with nothing left in it is removed, and
 /// the directory with it once the last original has left.
-fn store_kept(kept: &FolderMeta, originals: &Path) -> io::Result<()> {
+pub(crate) fn store_kept(kept: &FolderMeta, originals: &Path) -> io::Result<()> {
     if kept.doc.sections().next().is_some() {
         return kept.save(originals);
     }
@@ -102,6 +113,11 @@ pub fn has_unsaved_edits(meta: &FolderMeta, file_name: &str) -> bool {
 
 /// Finishes or takes back the saves in this folder that were cut short.
 pub fn recover(dir: &Path) -> io::Result<()> {
+    let _steps = in_steps();
+    recover_marked(dir)
+}
+
+fn recover_marked(dir: &Path) -> io::Result<()> {
     let originals = originals_dir(dir);
     let Some(mut kept) = FolderMeta::load(&originals)? else {
         return Ok(());
@@ -198,6 +214,7 @@ pub fn save(dir: &Path, file_name: &str) -> ImageResult<bool> {
     let originals = originals_dir(dir);
     let backed_up = original_of(dir, file_name).is_some();
 
+    let _steps = in_steps();
     let begin = || -> io::Result<(FolderMeta, String, FolderMeta)> {
         // Drawing took a while, and the ini may have been written since:
         // it is read again, and must still list the edits that were drawn.
@@ -248,7 +265,7 @@ pub fn save(dir: &Path, file_name: &str) -> ImageResult<bool> {
     };
     if let Err(e) = finish() {
         // From whichever step failed, as after a crash there.
-        let _ = recover(dir);
+        let _ = recover_marked(dir);
         return Err(e.into());
     }
     Ok(true)
@@ -258,7 +275,8 @@ pub fn save(dir: &Path, file_name: &str) -> ImageResult<bool> {
 /// `keep_edits` (Picasa's "Undo Save") the edits that were saved into it
 /// become unsaved edits again, otherwise they are gone too.
 pub fn revert(dir: &Path, file_name: &str, keep_edits: bool) -> io::Result<()> {
-    recover(dir)?;
+    let _steps = in_steps();
+    recover_marked(dir)?;
     let Some(original) = original_of(dir, file_name) else {
         if !keep_edits
             && let Some(mut meta) = FolderMeta::load(dir)?

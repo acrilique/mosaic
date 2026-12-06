@@ -1,5 +1,6 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Icon, IconName, h_flex, v_flex};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, FontWeight, ImageSource, InteractiveElement as _, IntoElement,
@@ -28,16 +29,15 @@ impl MosaicApp {
             return div().into_any_element();
         };
         let id = viewer.id;
-        // A JPEG's caption is inside the file; other formats keep it in the ini.
-        let caption = self
-            .library
-            .info(id)
-            .caption
-            .clone()
-            .or_else(|| viewer.meta.caption.clone());
+        let tags = if self.settings.tags_panel {
+            TAGS_WIDTH
+        } else {
+            0.
+        };
 
         let viewport = window.viewport_size();
-        let room_width = (f32::from(viewport.width) - SIDEBAR_WIDTH - 2. * PICTURE_MARGIN).max(50.);
+        let room_width =
+            (f32::from(viewport.width) - SIDEBAR_WIDTH - tags - 2. * PICTURE_MARGIN).max(50.);
         let bars = MENU_HEIGHT
             + TOOLBAR_HEIGHT
             + STRIP_HEIGHT
@@ -79,6 +79,7 @@ impl MosaicApp {
                             .overflow_hidden()
                             .child(picture),
                     )
+                    // Picasa's caption line: click and type, Enter to keep.
                     .child(
                         div()
                             .h(px(CAPTION_HEIGHT))
@@ -86,12 +87,16 @@ impl MosaicApp {
                             .flex_shrink_0()
                             .items_center()
                             .justify_center()
-                            .text_size(px(14.))
-                            .when_some(caption, |this, caption| {
-                                this.child(SharedString::from(caption))
-                            }),
+                            .child(
+                                div()
+                                    .w(px(room_width.min(520.)))
+                                    .child(Input::new(&self.photo_caption).small()),
+                            ),
                     ),
             )
+            .when(self.settings.tags_panel, |this| {
+                this.child(self.render_tags_panel(cx))
+            })
             .into_any_element()
     }
 
@@ -182,6 +187,7 @@ impl MosaicApp {
             facts.insert(0, t!("viewer.pixels", width = w, height = h).into_owned());
         }
         let people = info.people.clone();
+        let tags = info.tags.clone();
         let saved = photo.original.is_some();
 
         v_flex()
@@ -223,9 +229,9 @@ impl MosaicApp {
                         )
                     })
             }))
-            .when(!meta.tags.is_empty(), |this| {
+            .when(!tags.is_empty(), |this| {
                 this.child(heading(tr!("viewer.tags")))
-                    .child(SharedString::from(meta.tags.join(", ")))
+                    .child(SharedString::from(tags.join(", ")))
             })
             .when(!people.is_empty(), |this| {
                 this.child(heading(tr!("viewer.people"))).children(

@@ -22,14 +22,46 @@ menu:
     copy_effects: Copia tots els efectes
     paste_effects: Enganxa tots els efectes
     batch_edit: Edició per lots
+    new_album: Àlbum nou…
+    move_to_new_folder: Mou a una carpeta nova…
+    rename: Canvia el nom…
+    delete: Suprimeix del disc
+    select_all: Selecciona-ho tot
+    folder_view: Vista de carpetes
+    flat_view: Vista plana de carpetes
+    tree_view: Vista d'arbre
+    sort_created: Ordena per data de creació
+    sort_changed: Ordena per canvis recents
+    sort_size: Ordena per mida
+    sort_name: Ordena per nom
+    reverse_sort: Inverteix l'ordre
+    hidden_pictures: Fotos amagades
+    tags: Etiquetes
+    sort_by: Ordena per
+    by_name: Nom
+    by_date: Data
+    by_size: Mida
+    album_properties: Edita la descripció de l'àlbum…
+    delete_album: Suprimeix l'àlbum…
+    remove_folder: Treu del Mosaic…
+    add_to_album: Afegeix a l'àlbum
+    remove_from_album: Treu de l'àlbum
+    hide: Amaga
+    unhide: Mostra
+    open: Mostra i edita
+    tools: Eines
+    folder_manager: Gestor de carpetes…
 toolbar:
     add_folder: Afegeix una carpeta…
     filters: Filtres
     starred_only: Mostra només les fotos destacades
     faces_only: Mostra només les fotos amb cares
     search: Cerca
+    date_range: Filtra per interval de dates
+    since: Des del %{date}
 dialog:
     add_folder: Afegeix la carpeta
+    ok: D'acord
 group:
     albums: Àlbums
     people: Persones
@@ -59,6 +91,7 @@ status:
     library: '%{pictures} en %{folders}'
     saving: S'està desant…
     unsaved: Edicions no desades al fitxer
+    working: S'està treballant…
 tray:
     title: Safata de fotos
     add_star: Afegeix una estrella
@@ -78,6 +111,7 @@ viewer:
     people: Persones
     previous: Imatge anterior
     next: Imatge següent
+    make_caption: Escriu un peu de foto!
 panel:
     basic: Retocs bàsics
     tuning: Ajustaments
@@ -162,11 +196,64 @@ edit:
     ansel: Blanc i negre filtrat
     radsat: Blanc i negre focal
     dir_tint: Tint graduat
+album:
+    properties: Propietats de l'àlbum
+    name: Nom
+    date: Data
+    description: Descripció
+    adding:
+        one: S'hi afegirà la foto seleccionada (%{n}).
+        other: S'hi afegiran les %{n} fotos seleccionades.
+    delete: Suprimeix l'àlbum
+    delete_question: Voleu suprimir l'àlbum «%{name}»? Les fotos es queden a les seves carpetes.
+rename:
+    title: Canvia el nom del fitxer
+    title_many: Canvia el nom dels fitxers
+    name: Nom
+    many_hint: La primera foto pren aquest nom, i les altres un número al darrere.
+    date: Inclou-hi la data
+    size: Inclou-hi la resolució de la imatge
+    ok: Canvia el nom
+delete:
+    title: Confirmeu la supressió
+    question:
+        one: Voleu enviar %{n} foto a la paperera?
+        other: Voleu enviar %{n} fotos a la paperera?
+move:
+    title: Confirmeu el moviment
+    ok: Mou
+    question:
+        one: Voleu moure %{n} foto a la carpeta «%{folder}» del disc?
+        other: Voleu moure %{n} fotos a la carpeta «%{folder}» del disc?
+    new_folder: Mou a una carpeta nova
+    folder_name: Nom de la carpeta
+    new_folder_in: La carpeta es crearà a %{folder}.
+tags:
+    title: Etiquetes
+    add: Afegeix una etiqueta
+    remove: Treu aquesta etiqueta
+    none_selected: Seleccioneu fotos per veure'n i canviar-ne les etiquetes.
+manager:
+    title: Gestor de carpetes
+    pick: Trieu una carpeta a l'esquerra.
+    once: Explora una vegada
+    remove: Treu del Mosaic
+    always: Explora sempre
+    watched: Carpetes vigilades
+    remove_ok: Treu
+    remove_question: Voleu treure «%{folder}» del Mosaic? Les fotos es queden al disc.
 error:
     remember_folder: "No s'ha pogut recordar la carpeta: %{error}"
     save_change: "No s'ha pogut desar el canvi a %{folder}: %{error}"
     save_photo: "No s'ha pogut desar %{file}: %{error}"
     save_unsupported: "%{file} no s'ha desat: té edicions que Mosaic encara no pot mostrar (%{edits}) i desar-la les perdria."
+    bad_name: «%{name}» no es pot fer servir com a nom.
+    file: '%{file}: %{error}'
+    remember_album: "No s'ha pogut recordar l'àlbum: %{error}"
+    remember_settings: "No s'ha pogut recordar la configuració: %{error}"
+    tags_unsupported:
+        one: Les etiquetes només es poden desar en fitxers JPEG; %{n} foto s'ha deixat com estava.
+        other: Les etiquetes només es poden desar en fitxers JPEG; %{n} fotos s'han deixat com estaven.
 date:
     long: '%{day} %{month} de %{year}'
   # With the preposition, which changes before a vowel.

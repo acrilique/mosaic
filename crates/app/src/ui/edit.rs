@@ -942,7 +942,6 @@ impl MosaicApp {
                 })
                 .await;
             view.update_in(cx, |view, window, cx| {
-                view.busy = false;
                 view.library_will_change();
                 // By path: the library may have been read again meanwhile,
                 // which moves the folders about.
@@ -961,6 +960,7 @@ impl MosaicApp {
                 if view.viewer.is_some() {
                     view.load_viewer_image(window, cx);
                 }
+                view.end_busy(window, cx);
             })
             .ok();
         })

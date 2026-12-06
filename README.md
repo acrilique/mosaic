@@ -8,10 +8,12 @@ library previously managed by Picasa.
 - `crates/picasa-format`: reads and writes Picasa's per-folder `.picasa.ini`
   files (stars, edits, crops, faces, albums). No dependencies, no UI.
 
-- `crates/library` (`mosaic-library`): finds photo folders, renders photos
-  with camera orientation plus the edits Picasa recorded for them, saves
-  edits into the files the way Picasa did, and keeps an on-disk thumbnail
-  cache. No UI.
+- `crates/library` (`mosaic-library`): finds photo folders and watches them,
+  renders photos with camera orientation plus the edits Picasa recorded for
+  them, saves edits into the files the way Picasa did, writes captions and
+  tags into them, moves, renames and deletes them along with what the ini
+  says of them, and keeps an on-disk thumbnail cache and an index of the
+  library. No UI.
 
 - `crates/app` (`mosaic`): the window, built with gpui (through `gpui-kit`)
   and laid out like Picasa's library.
@@ -21,9 +23,46 @@ library previously managed by Picasa.
     cargo run --release -p mosaic                    # remembers folders added with "Add Folder…"
     cargo run --release -p mosaic -- /path/to/photos # just this folder, nothing remembered
 
-Starring, rotating and editing write to the folder's `.picasa.ini`, as
-Picasa did. Photos themselves are only modified by File > Save. Thumbnails go
-to the user cache directory (`~/.cache/mosaic` on Linux).
+Starring, rotating, editing, hiding and albums write to the folder's
+`.picasa.ini`, as Picasa did. Photos themselves are only modified by File >
+Save, by a caption or a tag, and by moving, renaming or deleting them.
+Thumbnails and the index go to the user cache directory (`~/.cache/mosaic`
+on Linux); which folders are shown, the settings and the list of albums to
+the configuration directory (`~/.config/mosaic`).
+
+## Organising
+
+- Albums: File > New Album (Ctrl+N) makes one of the selected photos. Photos
+  are added from the album button beside the star, from the menu of a right
+  click, or by dragging them onto the album in the list; in an album, Delete
+  takes them out of it. An album's definition is written, like Picasa's, to
+  the ini of every folder holding one of its photos; Mosaic also keeps its
+  own list, so that an album still exists when it is empty.
+- Captions and tags: the line under an open photo is its caption (Enter
+  keeps it), and View > Tags (Ctrl+T) shows the tags of the selection and a
+  field to add one. Both are written into the JPEG as IPTC, where Picasa put
+  them and reads them from. Other formats get their caption in the ini, as
+  in Picasa, and cannot be tagged.
+- Files: File > Rename (F2) renames one photo, or numbers several (`Name`,
+  `Name-1`, `Name-2`…), optionally with the date and the size in pixels.
+  Dragging photos onto a folder moves them there, and File > Move to New
+  Folder makes the folder first. Delete sends them to the system's trash.
+  In each case the photo's part of the ini, its albums, the names of the
+  people in it and the original Picasa set aside for it go along. Hide
+  (Ctrl+H) keeps a photo out of sight until View > Hidden Pictures.
+- Folders: Tools > Folder Manager has Picasa's three choices for each folder
+  of the disk: Scan Once, Scan Always, and Remove. Watched folders are
+  followed as they change, with no refresh; a folder scanned once is only
+  looked at again by Folder > Refresh.
+- Views: View > Folder View (also the buttons above the list) switches
+  between the flat list and the tree, and sorts the flat list by creation
+  date, recent changes, size or name. Folder > Sort By orders the photos.
+  The slider beside the filters leaves out photos older than a date, and
+  the search also looks through tags and the names of people.
+
+What was found is remembered in an index, so the library is shown at once
+on the next start (50,000 photos: well under a tenth of a second) and the
+folders are looked through again behind it.
 
 ## Editing
 
@@ -67,6 +106,17 @@ integers where Picasa used integers. What differs, knowingly:
 - Highlights and Shadows lack the half-step of random dither Picasa adds.
 - A caption is drawn with the font of that name installed here, and where a
   turned caption pivots is a guess.
+- Captions and tags are written as IPTC only. Picasa 3.9 wrote them as XMP
+  too; a photo that already has XMP keeps it unchanged, so a program that
+  prefers XMP shows what was there before.
+- The order of the photos (Folder > Sort By) is one setting for the whole
+  library, not one per folder.
+- How Picasa spelled the date and the size it added to a file name is not
+  known; here they follow the name after an underscore.
+- Deleting a photo also sends the original Picasa kept for it to the trash;
+  Picasa left it in `.picasaoriginals`.
+- Mosaic does not write to Picasa's own database, so an album made here
+  reaches Picasa only through the ini files, when it reads them.
 
 The UI tests drive the real window headlessly. To also save pictures of it:
 

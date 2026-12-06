@@ -1,7 +1,11 @@
 use chrono::{DateTime, Local};
-use gpui_kit::component::button::Button;
+use gpui_kit::assets::IconName as Glyph;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::slider::Slider;
-use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
+use gpui_kit::component::{
+    Disableable as _, Icon, IconName, Selectable as _, Sizable as _, h_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     ClickEvent, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
@@ -19,7 +23,7 @@ impl MosaicApp {
         let text = if let Some(error) = &self.error {
             error.clone()
         } else if self.busy {
-            t!("status.saving").into_owned()
+            t!(self.busy_with).into_owned()
         } else {
             match self.targets().as_slice() {
                 [] if self.loading => t!("library.loading").into_owned(),
@@ -69,6 +73,53 @@ impl MosaicApp {
             .text_size(px(12.))
             .when(self.error.is_some(), |this| this.text_color(color(ERROR)))
             .child(div().truncate().child(SharedString::from(text)))
+    }
+
+    /// Picasa's blue album button: the selection goes to the album picked.
+    fn album_button(&self, none: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        let albums = self.library.album_list();
+        Button::new("add-to-album")
+            .large()
+            .icon(Icon::new(Glyph::Album).text_color(color(ACCENT)))
+            .tooltip(tr!("menu.add_to_album"))
+            .disabled(none)
+            .dropdown_menu(move |menu: PopupMenu, _, _| {
+                let new = view.clone();
+                let mut menu = menu
+                    .item(PopupMenuItem::new(tr!("menu.new_album")).on_click(
+                        move |_, window, cx| {
+                            new.update(cx, |view, cx| view.new_album_dialog(window, cx));
+                        },
+                    ))
+                    .separator();
+                for album in &albums {
+                    let view = view.clone();
+                    let token = album.token.clone();
+                    let name = album.name.clone().unwrap_or_default();
+                    menu = menu.item(PopupMenuItem::new(SharedString::from(name)).on_click(
+                        move |_, _, cx| {
+                            view.update(cx, |view, cx| {
+                                let targets = view.targets();
+                                view.add_to_album(&token, &targets, cx);
+                            });
+                        },
+                    ));
+                }
+                menu
+            })
+    }
+
+    fn tags_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        Button::new("tags")
+            .large()
+            .icon(Glyph::Tags)
+            .tooltip(tr!("menu.tags"))
+            .when(self.settings.tags_panel, ButtonVariants::primary)
+            .selected(self.settings.tags_panel)
+            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                view.toggle_tags_panel(cx);
+            }))
     }
 
     pub(super) fn render_tray(
@@ -164,7 +215,9 @@ impl MosaicApp {
                         view.rotate(1, window, cx);
                     })),
             )
+            .child(self.album_button(none, cx))
             .child(div().flex_1())
+            .child(self.tags_button(cx))
             .when(self.viewer.is_none(), |this| {
                 this.child(
                     Icon::new(IconName::GalleryVerticalEnd)

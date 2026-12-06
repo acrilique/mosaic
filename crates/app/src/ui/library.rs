@@ -1,22 +1,31 @@
 use std::ops::Range;
 
+use gpui_kit::assets::IconName as Glyph;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::slider::Slider;
 use gpui_kit::component::{
     Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex, v_virtual_list,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, FontWeight, ImageSource, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement as _, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, TestSupportExt as _, Window, div, img, px, uniform_list,
+    AnyElement, AppContext as _, ClickEvent, Context, FontWeight, ImageSource,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ObjectFit,
+    ParentElement as _, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, TestSupportExt as _, Window, div, img, px, uniform_list,
 };
 
+use super::organise::{DragPreview, DraggedPhotos};
 use super::*;
 use crate::images::Thumb;
-use crate::model::{Kind, format_date};
+use crate::model::{FolderSort, FolderView, Kind, PhotoSort, format_date};
+
+const SIDEBAR_TOOLS: f32 = 30.;
+
+/// What a menu entry does.
+type Run = Box<dyn Fn(&mut MosaicApp, &mut Window, &mut Context<MosaicApp>)>;
 
 const SIDEBAR_ROW: f32 = 24.;
 
@@ -40,49 +49,213 @@ impl MosaicApp {
     pub(super) fn render_menu_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
         let has_targets = !self.targets().is_empty();
-        let in_viewer = self.viewer.is_some();
         h_flex()
             .h(px(MENU_HEIGHT))
             .px_1()
             .flex_shrink_0()
             .child(self.file_menu(&view))
             .child(self.edit_menu(&view))
-            .child(menu_button("menu-view", tr!("menu.view")).dropdown_menu({
+            .child(self.view_menu(&view))
+            .child(self.folder_menu(&view))
+            .child(self.picture_menu(&view, has_targets))
+            .child(menu_button("menu-tools", tr!("menu.tools")).dropdown_menu({
                 let view = view.clone();
                 move |menu: PopupMenu, _, _| {
                     menu.item(menu_item(
                         &view,
-                        tr!("menu.small_thumbnails"),
-                        |view, window, cx| view.set_thumb_size(THUMB_MIN + 24., window, cx),
+                        tr!("menu.folder_manager"),
+                        MosaicApp::folder_manager_dialog,
                     ))
-                    .item(menu_item(
-                        &view,
-                        tr!("menu.normal_thumbnails"),
-                        |view, window, cx| view.set_thumb_size(THUMB_DEFAULT, window, cx),
-                    ))
-                    .item(menu_item(
-                        &view,
-                        tr!("menu.large_thumbnails"),
-                        |view, window, cx| view.set_thumb_size(THUMB_MAX, window, cx),
-                    ))
-                    .separator()
-                    .item(
-                        menu_item(&view, tr!("menu.library_view"), MosaicApp::close_viewer)
-                            .disabled(!in_viewer),
-                    )
                 }
             }))
-            .child(
-                menu_button("menu-folder", tr!("menu.folder")).dropdown_menu({
-                    let view = view.clone();
-                    move |menu: PopupMenu, _, _| {
-                        menu.item(menu_item(&view, tr!("menu.refresh"), |view, _, cx| {
-                            view.reload(cx);
-                        }))
+    }
+
+    fn view_menu(&self, view: &Entity<Self>) -> impl IntoElement + use<> {
+        let in_viewer = self.viewer.is_some();
+        let shown = self.settings.view;
+        let tags = self.settings.tags_panel;
+        let view = view.clone();
+        menu_button("menu-view", tr!("menu.view")).dropdown_menu(
+            move |menu: PopupMenu, window, cx| {
+                let folders = view.clone();
+                menu.item(menu_item(
+                    &view,
+                    tr!("menu.small_thumbnails"),
+                    |view, window, cx| view.set_thumb_size(THUMB_MIN + 24., window, cx),
+                ))
+                .item(menu_item(
+                    &view,
+                    tr!("menu.normal_thumbnails"),
+                    |view, window, cx| view.set_thumb_size(THUMB_DEFAULT, window, cx),
+                ))
+                .item(menu_item(
+                    &view,
+                    tr!("menu.large_thumbnails"),
+                    |view, window, cx| view.set_thumb_size(THUMB_MAX, window, cx),
+                ))
+                .separator()
+                .submenu(tr!("menu.folder_view"), window, cx, move |menu, _, _| {
+                    Self::folder_view_items(menu, &folders, shown)
+                })
+                .item(
+                    menu_item(&view, tr!("menu.hidden_pictures"), |view, _, cx| {
+                        view.change_view(cx, |v| v.show_hidden = !v.show_hidden);
+                    })
+                    .checked(shown.show_hidden),
+                )
+                .item(
+                    menu_item(&view, tr!("menu.tags"), |view, _, cx| {
+                        view.toggle_tags_panel(cx);
+                    })
+                    .checked(tags),
+                )
+                .separator()
+                .item(
+                    menu_item(&view, tr!("menu.library_view"), MosaicApp::close_viewer)
+                        .disabled(!in_viewer),
+                )
+            },
+        )
+    }
+
+    /// Picasa's View > Folder View: how the folders are listed and in
+    /// what order. Also behind the button above the list.
+    fn folder_view_items(mut menu: PopupMenu, view: &Entity<Self>, shown: View) -> PopupMenu {
+        for (choice, label) in [
+            (FolderView::Flat, tr!("menu.flat_view")),
+            (FolderView::Tree, tr!("menu.tree_view")),
+        ] {
+            let view = view.clone();
+            menu = menu.item(
+                PopupMenuItem::new(label)
+                    .checked(shown.folders == choice)
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |view, cx| view.change_view(cx, |v| v.folders = choice));
+                    }),
+            );
+        }
+        menu = menu.separator();
+        // The tree is always by name: it follows the disk.
+        let flat = shown.folders == FolderView::Flat;
+        for (choice, label) in [
+            (FolderSort::Created, tr!("menu.sort_created")),
+            (FolderSort::Changed, tr!("menu.sort_changed")),
+            (FolderSort::Size, tr!("menu.sort_size")),
+            (FolderSort::Name, tr!("menu.sort_name")),
+        ] {
+            let view = view.clone();
+            menu = menu.item(
+                PopupMenuItem::new(label)
+                    .checked(flat && shown.folder_sort == choice)
+                    .disabled(!flat)
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |view, cx| {
+                            view.change_view(cx, |v| v.folder_sort = choice);
+                        });
+                    }),
+            );
+        }
+        let view = view.clone();
+        menu.separator().item(
+            PopupMenuItem::new(tr!("menu.reverse_sort"))
+                .checked(flat && shown.reverse)
+                .disabled(!flat)
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |view, cx| {
+                        view.change_view(cx, |v| v.reverse = !v.reverse);
+                    });
+                }),
+        )
+    }
+
+    /// Like Picasa's, which is about the album when an album is the
+    /// collection being looked at.
+    fn folder_menu(&self, view: &Entity<Self>) -> impl IntoElement + use<> {
+        let current = self.selection_key().or_else(|| self.current.clone());
+        let sort = self.settings.view.photo_sort;
+        let view = view.clone();
+        menu_button("menu-folder", tr!("menu.folder")).dropdown_menu(
+            move |menu: PopupMenu, window, cx| {
+                let sorting = view.clone();
+                let menu = menu
+                    .submenu(tr!("menu.sort_by"), window, cx, move |mut menu, _, _| {
+                        for (choice, label) in [
+                            (PhotoSort::Name, tr!("menu.by_name")),
+                            (PhotoSort::Date, tr!("menu.by_date")),
+                            (PhotoSort::Size, tr!("menu.by_size")),
+                        ] {
+                            let view = sorting.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(label).checked(sort == choice).on_click(
+                                    move |_, _, cx| {
+                                        view.update(cx, |view, cx| {
+                                            view.change_view(cx, |v| v.photo_sort = choice);
+                                        });
+                                    },
+                                ),
+                            );
+                        }
+                        menu
+                    })
+                    .item(menu_item(&view, tr!("menu.refresh"), |view, window, cx| {
+                        view.rescan(true, window, cx);
+                    }))
+                    .separator();
+                Self::collection_items(menu, &view, current.as_ref())
+            },
+        )
+    }
+
+    /// What can be done to an album or a folder as a whole; also what a
+    /// right click on it in the list offers.
+    fn collection_items(menu: PopupMenu, view: &Entity<Self>, key: Option<&Key>) -> PopupMenu {
+        let album = match key {
+            Some(Key::Album(token)) => Some(token.clone()),
+            _ => None,
+        };
+        let folder = match key {
+            Some(Key::Folder(path)) => Some(path.clone()),
+            _ => None,
+        };
+        let item = |label: SharedString, run: Run| {
+            let view = view.clone();
+            PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                view.update(cx, |view, cx| run(view, window, cx));
+            })
+        };
+        let (edited, deleted) = (album.clone(), album.clone());
+        menu.item(
+            item(
+                tr!("menu.album_properties"),
+                Box::new(move |view, window, cx| {
+                    view.album_dialog(edited.as_deref(), window, cx);
+                }),
+            )
+            .disabled(album.is_none()),
+        )
+        .item(
+            item(
+                tr!("menu.delete_album"),
+                Box::new(move |view, window, cx| {
+                    if let Some(token) = &deleted {
+                        view.delete_album_dialog(token, window, cx);
                     }
                 }),
             )
-            .child(Self::picture_menu(&view, has_targets))
+            .disabled(album.is_none()),
+        )
+        .separator()
+        .item(
+            item(
+                tr!("menu.remove_folder"),
+                Box::new(move |view, window, cx| {
+                    if let Some(path) = &folder {
+                        view.remove_folder_dialog(path, window, cx);
+                    }
+                }),
+            )
+            .disabled(!matches!(key, Some(Key::Folder(_)))),
+        )
     }
 
     fn file_menu(&self, view: &Entity<Self>) -> impl IntoElement + use<> {
@@ -90,9 +263,15 @@ impl MosaicApp {
         let unsaved = self.has_unsaved(&targets) && !self.busy;
         let revertable = self.has_edits_or_original(&targets) && !self.busy;
         let saved = self.has_original(&targets) && !self.busy;
+        let movable = !targets.is_empty() && !self.busy;
         let view = view.clone();
         menu_button("menu-file", tr!("menu.file")).dropdown_menu(move |menu: PopupMenu, _, _| {
-            menu.item(menu_item(&view, tr!("menu.add_folder"), |_, window, cx| {
+            menu.item(menu_item(
+                &view,
+                tr!("menu.new_album"),
+                MosaicApp::new_album_dialog,
+            ))
+            .item(menu_item(&view, tr!("menu.add_folder"), |_, window, cx| {
                 MosaicApp::add_folder(window, cx);
             }))
             .separator()
@@ -109,6 +288,17 @@ impl MosaicApp {
                 })
                 .disabled(!saved),
             )
+            .separator()
+            .item(
+                menu_item(
+                    &view,
+                    tr!("menu.move_to_new_folder"),
+                    MosaicApp::move_to_new_folder_dialog,
+                )
+                .disabled(!movable),
+            )
+            .item(menu_item(&view, tr!("menu.rename"), MosaicApp::rename_dialog).disabled(!movable))
+            .item(menu_item(&view, tr!("menu.delete"), MosaicApp::delete_dialog).disabled(!movable))
             .separator()
             .item(menu_item(&view, tr!("menu.exit"), |_, _, cx| cx.quit()))
         })
@@ -151,37 +341,52 @@ impl MosaicApp {
                 menu_item(&view, tr!("menu.paste_effects"), MosaicApp::paste_effects)
                     .disabled(!can_paste),
             )
+            .separator()
+            .item(menu_item(&view, tr!("menu.select_all"), |view, _, cx| {
+                view.select_all(cx);
+            }))
         })
     }
 
-    fn picture_menu(view: &Entity<Self>, has_targets: bool) -> impl IntoElement + use<> {
+    fn picture_menu(&self, view: &Entity<Self>, has_targets: bool) -> impl IntoElement + use<> {
         let view = view.clone();
+        let albums = self.library.album_list();
+        let in_album = match self.selection_key() {
+            Some(Key::Album(token)) => Some(token),
+            _ => None,
+        };
         menu_button("menu-picture", tr!("menu.picture")).dropdown_menu(
             move |menu: PopupMenu, window, cx| {
                 let batch = view.clone();
-                menu.submenu(tr!("menu.batch_edit"), window, cx, move |mut menu, _, _| {
-                    // The edits that need no settings, as in Picasa.
-                    for name in ["enhance", "unsharp2", "bw", "sepia", "warm", "grain2"] {
-                        let view = batch.clone();
-                        let label = SharedString::from(super::edit::edit_name(name));
-                        menu = menu.item(
-                            PopupMenuItem::new(label)
-                                .on_click(move |_, window, cx| {
-                                    view.update(cx, |view, cx| {
-                                        view.batch_edit(name, window, cx);
-                                    });
-                                })
+                let menu =
+                    menu.submenu(tr!("menu.batch_edit"), window, cx, move |mut menu, _, _| {
+                        // The edits that need no settings, as in Picasa.
+                        for name in ["enhance", "unsharp2", "bw", "sepia", "warm", "grain2"] {
+                            let view = batch.clone();
+                            let label = SharedString::from(super::edit::edit_name(name));
+                            menu = menu.item(
+                                PopupMenuItem::new(label)
+                                    .on_click(move |_, window, cx| {
+                                        view.update(cx, |view, cx| {
+                                            view.batch_edit(name, window, cx);
+                                        });
+                                    })
+                                    .disabled(!has_targets),
+                            );
+                        }
+                        menu.separator().item(
+                            menu_item(&batch, tr!("menu.rename"), MosaicApp::rename_dialog)
                                 .disabled(!has_targets),
-                        );
-                    }
-                    menu
-                })
-                .separator()
-                .item(
-                    menu_item(&view, tr!("menu.toggle_star"), |view, _, cx| {
-                        view.toggle_star(cx);
-                    })
-                    .disabled(!has_targets),
+                        )
+                    });
+                Self::photo_items(
+                    menu,
+                    &view,
+                    &albums,
+                    in_album.as_deref(),
+                    has_targets,
+                    window,
+                    cx,
                 )
                 .separator()
                 .item(
@@ -198,6 +403,125 @@ impl MosaicApp {
                 )
             },
         )
+    }
+
+    /// What the Picture menu and a right click on a photo share: albums,
+    /// the star and hiding.
+    fn photo_items(
+        menu: PopupMenu,
+        view: &Entity<Self>,
+        albums: &[picasa_format::Album],
+        in_album: Option<&str>,
+        has_targets: bool,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let adding = view.clone();
+        let albums = albums.to_vec();
+        let leaving = in_album.map(str::to_owned);
+        let menu = menu
+            .separator()
+            .submenu(
+                tr!("menu.add_to_album"),
+                window,
+                cx,
+                move |mut menu, _, _| {
+                    menu = menu
+                        .item(menu_item(
+                            &adding,
+                            tr!("menu.new_album"),
+                            MosaicApp::new_album_dialog,
+                        ))
+                        .separator();
+                    for album in &albums {
+                        let view = adding.clone();
+                        let token = album.token.clone();
+                        let name = album.name.clone().unwrap_or_default();
+                        menu = menu.item(
+                            PopupMenuItem::new(SharedString::from(name))
+                                .disabled(!has_targets)
+                                .on_click(move |_, _, cx| {
+                                    view.update(cx, |view, cx| {
+                                        let targets = view.targets();
+                                        view.add_to_album(&token, &targets, cx);
+                                    });
+                                }),
+                        );
+                    }
+                    menu
+                },
+            )
+            .item({
+                let view = view.clone();
+                PopupMenuItem::new(tr!("menu.remove_from_album"))
+                    .disabled(leaving.is_none() || !has_targets)
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |view, cx| {
+                            if let Some(token) = &leaving {
+                                let targets = view.targets();
+                                view.remove_from_album(token, &targets, window, cx);
+                            }
+                        });
+                    })
+            });
+        menu.separator()
+            .item(
+                menu_item(view, tr!("menu.toggle_star"), |view, _, cx| {
+                    view.toggle_star(cx);
+                })
+                .disabled(!has_targets),
+            )
+            .item(
+                menu_item(view, tr!("menu.hide"), |view, window, cx| {
+                    view.set_hidden(true, window, cx);
+                })
+                .disabled(!has_targets),
+            )
+            .item(
+                menu_item(view, tr!("menu.unhide"), |view, window, cx| {
+                    view.set_hidden(false, window, cx);
+                })
+                .disabled(!has_targets),
+            )
+    }
+
+    /// The menu of a right click on a photo.
+    fn photo_menu(
+        menu: PopupMenu,
+        view: &Entity<Self>,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let (albums, in_album) = {
+            let app = view.read(cx);
+            let in_album = match app.selection_key() {
+                Some(Key::Album(token)) => Some(token),
+                _ => None,
+            };
+            (app.library.album_list(), in_album)
+        };
+        let menu = menu.item(menu_item(view, tr!("menu.open"), |view, window, cx| {
+            if let Some((key, &id)) = view.selection_key().zip(view.selected.first()) {
+                view.open_viewer(key, id, window, cx);
+            }
+        }));
+        Self::photo_items(menu, view, &albums, in_album.as_deref(), true, window, cx)
+            .separator()
+            .item(menu_item(
+                view,
+                tr!("menu.move_to_new_folder"),
+                MosaicApp::move_to_new_folder_dialog,
+            ))
+            .item(menu_item(
+                view,
+                tr!("menu.rename"),
+                MosaicApp::rename_dialog,
+            ))
+            .item(menu_item(
+                view,
+                tr!("menu.delete"),
+                MosaicApp::delete_dialog,
+            ))
     }
 
     fn set_thumb_size(&mut self, size: f32, window: &mut Window, cx: &mut Context<Self>) {
@@ -249,6 +573,22 @@ impl MosaicApp {
                         view.change_filter(cx, |filter| filter.faces = !filter.faces);
                     })),
             )
+            .child(div().w(px(1.)).h(px(22.)).mx_1().bg(color(BORDER)))
+            .child(
+                div()
+                    .id("date-filter")
+                    .w(px(130.))
+                    .tooltip(|window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(tr!("toolbar.date_range"))
+                            .build(window, cx)
+                    })
+                    .child(Slider::new(&self.date_slider)),
+            )
+            .when_some(filter.since, |this, since| {
+                this.child(div().text_size(px(12.)).text_color(color(MUTED)).child(
+                    SharedString::from(t!("toolbar.since", date = format_date(since))),
+                ))
+            })
             .child(div().flex_1())
             .child(
                 div().w(px(240.)).child(
@@ -260,12 +600,22 @@ impl MosaicApp {
             )
     }
 
+    /// How wide the thumbnails' part of the window is.
+    fn lightbox_width(&self, window: &Window) -> f32 {
+        let tags = if self.settings.tags_panel {
+            TAGS_WIDTH
+        } else {
+            0.
+        };
+        f32::from(window.viewport_size().width) - SIDEBAR_WIDTH - SCROLLBAR_WIDTH - tags
+    }
+
     pub(super) fn render_library(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let width = f32::from(window.viewport_size().width) - SIDEBAR_WIDTH - SCROLLBAR_WIDTH;
+        let width = self.lightbox_width(window);
         self.ensure_layout(width.max(self.cell()));
 
         // The list on the left follows the thumbnail view, unless an entry
@@ -283,7 +633,7 @@ impl MosaicApp {
                 .and_then(|row| self.library.collections.get(self.rows[row].collection()))
                 .map(|c| c.key.clone()),
         };
-        self.sidebar_rows = self.library.sidebar_rows(self.collapsed);
+        self.sidebar_rows = self.library.sidebar_rows(self.collapsed, &self.closed_dirs);
         if current != self.current {
             self.current = current;
             let position = self
@@ -293,7 +643,7 @@ impl MosaicApp {
             if let Some(row) = self
                 .sidebar_rows
                 .iter()
-                .position(|row| Some(*row) == position.map(SidebarRow::Item))
+                .position(|row| position.is_some() && row.collection() == position)
             {
                 self.sidebar_scroll
                     .scroll_to_item(row, ScrollStrategy::Center);
@@ -305,12 +655,13 @@ impl MosaicApp {
             .min_h_0()
             .items_stretch()
             .child(
-                div()
+                v_flex()
                     .w(px(SIDEBAR_WIDTH))
                     .flex_shrink_0()
                     .bg(color(PANEL))
                     .border_r_1()
                     .border_color(color(BORDER))
+                    .child(self.render_sidebar_tools(cx))
                     .child(
                         uniform_list(
                             "sidebar",
@@ -320,10 +671,62 @@ impl MosaicApp {
                             }),
                         )
                         .track_scroll(&self.sidebar_scroll)
-                        .size_full(),
+                        .flex_1()
+                        .min_h_0(),
                     ),
             )
             .child(self.render_lightbox(cx))
+            .when(self.settings.tags_panel, |this| {
+                this.child(self.render_tags_panel(cx))
+            })
+    }
+
+    /// The buttons Picasa has above the list: flat or tree, and the order.
+    fn render_sidebar_tools(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = self.settings.view;
+        let view = cx.entity();
+        let pick = |id: &'static str, glyph: Glyph, choice: FolderView, tip: SharedString| {
+            Button::new(id)
+                .xsmall()
+                .icon(glyph)
+                .tooltip(tip)
+                .when(shown.folders == choice, ButtonVariants::primary)
+                .selected(shown.folders == choice)
+                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                    view.change_view(cx, |v| v.folders = choice);
+                }))
+        };
+        h_flex()
+            .h(px(SIDEBAR_TOOLS))
+            .px_1()
+            .gap_1()
+            .flex_shrink_0()
+            .bg(color(CHROME))
+            .border_b_1()
+            .border_color(color(CHROME_DARK))
+            .child(pick(
+                "folders-flat",
+                Glyph::List,
+                FolderView::Flat,
+                tr!("menu.flat_view"),
+            ))
+            .child(pick(
+                "folders-tree",
+                Glyph::ListTree,
+                FolderView::Tree,
+                tr!("menu.tree_view"),
+            ))
+            .child(div().flex_1())
+            .child(
+                Button::new("folders-sort")
+                    .ghost()
+                    .xsmall()
+                    .icon(Glyph::ArrowUpDown)
+                    .tooltip(tr!("menu.folder_view"))
+                    .dropdown_menu(move |menu: PopupMenu, _, _| {
+                        Self::folder_view_items(menu, &view, shown)
+                    }),
+            )
     }
 
     fn render_sidebar_row(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -333,14 +736,17 @@ impl MosaicApp {
             .w_full()
             .flex()
             .items_center();
-        match self.sidebar_rows[index] {
+        let chevron = |open: bool| {
+            Icon::new(if open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .small()
+        };
+        match self.sidebar_rows[index].clone() {
             SidebarRow::Group(kind, count) => {
                 let group = Kind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
-                let chevron = if self.collapsed[group] {
-                    IconName::ChevronRight
-                } else {
-                    IconName::ChevronDown
-                };
                 row.px_1()
                     .gap_1()
                     .bg(color(CHROME))
@@ -348,7 +754,7 @@ impl MosaicApp {
                     .border_color(color(CHROME_DARK))
                     .font_weight(FontWeight::BOLD)
                     .cursor_pointer()
-                    .child(Icon::new(chevron).small())
+                    .child(chevron(!self.collapsed[group]))
                     .child(format!("{} ({count})", kind.label()))
                     .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                         view.collapsed[group] = !view.collapsed[group];
@@ -363,45 +769,131 @@ impl MosaicApp {
                 .text_color(color(MUTED))
                 .child(year.to_string())
                 .into_any_element(),
-            SidebarRow::Item(collection) => {
-                let c = &self.library.collections[collection];
-                let selected = self.current.as_ref() == Some(&c.key);
-                let icon = match c.kind {
-                    Kind::Album if c.key == Key::Starred => IconName::Star,
-                    Kind::Album => IconName::GalleryVerticalEnd,
-                    Kind::Person => IconName::User,
-                    Kind::Folder => IconName::Folder,
-                };
-                let muted = if selected { PANEL } else { MUTED };
-                row.pl_5()
+            SidebarRow::Dir { path, depth, open } => {
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                row.pl(px(6. + 14. * depth as f32))
                     .pr_2()
-                    .gap_1p5()
+                    .gap_1()
                     .cursor_pointer()
-                    .when(selected, |row| {
-                        row.bg(color(ACCENT)).text_color(color(PANEL))
-                    })
-                    .when(!selected, |row| row.hover(|row| row.bg(color(LIGHTBOX))))
-                    .child(Icon::new(icon).small().text_color(color(muted)))
+                    .text_color(color(MUTED))
+                    .hover(|row| row.bg(color(LIGHTBOX)))
+                    .child(chevron(open))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(SharedString::from(c.title.clone())),
+                            .child(SharedString::from(name)),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(color(muted))
-                            .child(format!("({})", c.photos.len())),
-                    )
-                    .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
-                        view.show_collection(collection, window, cx);
+                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                        view.toggle_dir(&path, cx);
                     }))
                     .test_support()
                     .into_any_element()
             }
+            SidebarRow::Item {
+                collection,
+                depth,
+                open,
+            } => self.render_sidebar_item(row, index, collection, depth, open, cx),
         }
+    }
+
+    fn toggle_dir(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        if !self.closed_dirs.remove(path) {
+            self.closed_dirs.insert(path.to_owned());
+        }
+        cx.notify();
+    }
+
+    fn render_sidebar_item(
+        &mut self,
+        row: gpui_kit::Stateful<gpui_kit::Div>,
+        index: usize,
+        collection: usize,
+        depth: usize,
+        open: Option<bool>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = &self.library.collections[collection];
+        let selected = self.current.as_ref() == Some(&c.key);
+        let icon = match c.kind {
+            Kind::Album if c.key == Key::Starred => IconName::Star,
+            Kind::Album => IconName::GalleryVerticalEnd,
+            Kind::Person => IconName::User,
+            Kind::Folder => IconName::Folder,
+        };
+        let muted = if selected { PANEL } else { MUTED };
+        let tree = self.settings.view.folders == FolderView::Tree && c.kind == Kind::Folder;
+        // In the tree every row leaves room for the arrow, so names line up.
+        let indent = if tree { 6. + 14. * depth as f32 } else { 20. };
+        let folder = match &c.key {
+            Key::Folder(path) => Some(path.clone()),
+            _ => None,
+        };
+        let key = c.key.clone();
+        let view = cx.entity();
+        let accepts = !matches!(c.key, Key::Person(_));
+        row.pl(px(indent))
+            .pr_2()
+            .gap_1p5()
+            .cursor_pointer()
+            .when(selected, |row| {
+                row.bg(color(ACCENT)).text_color(color(PANEL))
+            })
+            .when(!selected, |row| row.hover(|row| row.bg(color(LIGHTBOX))))
+            .when(tree, |row| {
+                let toggle = div().id(("tree-toggle", index)).w(px(14.));
+                row.child(match (open, folder) {
+                    (Some(open), Some(path)) => toggle
+                        .child(
+                            Icon::new(if open {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .small()
+                            .text_color(color(muted)),
+                        )
+                        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            view.toggle_dir(&path, cx);
+                        })),
+                    _ => toggle,
+                })
+            })
+            .child(Icon::new(icon).small().text_color(color(muted)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(SharedString::from(c.title.clone())),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(color(muted))
+                    .child(format!("({})", c.photos.len())),
+            )
+            .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
+                view.show_collection(collection, window, cx);
+            }))
+            // Photos dragged here join the album, or move to the folder.
+            .when(accepts, |row| {
+                row.drag_over::<DraggedPhotos>(|style, _, _, _| style.bg(color(STAR)))
+                    .on_drop(
+                        cx.listener(move |view, dragged: &DraggedPhotos, window, cx| {
+                            view.drop_photos(dragged, collection, window, cx);
+                        }),
+                    )
+            })
+            .test_support()
+            .context_menu(move |menu, _, _| Self::collection_items(menu, &view, Some(&key)))
+            .into_any_element()
     }
 
     fn render_lightbox(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -409,7 +901,7 @@ impl MosaicApp {
         if self.rows.is_empty() {
             let message = if self.loading {
                 tr!("library.loading")
-            } else if self.roots.is_empty() {
+            } else if self.shown_roots().is_empty() {
                 tr!("library.no_folders")
             } else if *self.library.filter() != Filter::default() {
                 tr!("library.no_match")
@@ -426,7 +918,7 @@ impl MosaicApp {
                         .text_color(color(MUTED))
                         .text_size(px(15.))
                         .child(message)
-                        .when(self.roots.is_empty() && !self.loading, |this| {
+                        .when(self.shown_roots().is_empty() && !self.loading, |this| {
                             this.child(
                                 Button::new("add-first-folder")
                                     .primary()
@@ -546,15 +1038,20 @@ impl MosaicApp {
         let start = photos.start;
         let cell = self.cell();
         let ids: Vec<PhotoId> = self.library.collections[collection].photos[photos].to_vec();
+        let dragged_along = self.selected.len();
+        let view = cx.entity();
         h_flex()
             .h(px(cell))
             .w_full()
             .px(px(LIGHTBOX_PADDING))
             .children(ids.into_iter().enumerate().map(|(column, id)| {
                 let selected = self.selected.contains(&id);
-                let starred = self.library.info(id).starred;
+                let info = self.library.info(id);
+                let (starred, hidden) = (info.starred, info.hidden);
                 let picture = self.thumb_element(id, self.thumb_size, self.thumb_size, window, cx);
                 let photo = start + column;
+                let view = view.clone();
+                let count = if selected { dragged_along } else { 1 };
                 div()
                     .id(("thumb", index * 1000 + column))
                     .size(px(cell))
@@ -564,6 +1061,18 @@ impl MosaicApp {
                     .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
                         view.click_photo(collection, photo, event, window, cx);
                     }))
+                    // A right click is about the photo under it, as
+                    // everywhere: it becomes the selection unless it
+                    // already is part of it.
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |view, _: &MouseDownEvent, _, cx| {
+                            view.select_for_menu(collection, photo, cx);
+                        }),
+                    )
+                    .on_drag(DraggedPhotos { origin: id }, move |_, _, _, cx| {
+                        cx.new(|_| DragPreview { count })
+                    })
                     .test_support()
                     .child(
                         // The frame hugs the picture, so the selection
@@ -573,7 +1082,12 @@ impl MosaicApp {
                             .p(px(3.))
                             .rounded(px(3.))
                             .when(selected, |frame| frame.bg(color(ACCENT)))
-                            .child(picture)
+                            .child(div().when(hidden, |this| this.opacity(0.35)).child(picture))
+                            .when(hidden, |frame| {
+                                frame.child(div().absolute().top(px(5.)).left(px(5.)).child(
+                                    Icon::new(Glyph::EyeOff).small().text_color(color(TEXT)),
+                                ))
+                            })
                             .when(starred, |frame| {
                                 frame.child(
                                     div().absolute().bottom(px(5.)).right(px(5.)).child(
@@ -584,8 +1098,23 @@ impl MosaicApp {
                                 )
                             }),
                     )
+                    .context_menu(move |menu, window, cx| Self::photo_menu(menu, &view, window, cx))
             }))
             .into_any_element()
+    }
+
+    fn select_for_menu(&mut self, collection: usize, photo: usize, cx: &mut Context<Self>) {
+        let Some(c) = self.library.collections.get(collection) else {
+            return;
+        };
+        let Some(&id) = c.photos.get(photo) else {
+            return;
+        };
+        if !self.selected.contains(&id) {
+            self.selected = vec![id];
+        }
+        self.range_start = Some((c.key.clone(), photo));
+        cx.notify();
     }
 
     pub(super) fn thumb_element(
@@ -596,13 +1125,13 @@ impl MosaicApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let photo = self.library.photo(id).clone();
-        let edits = self.library.info(id).edits.clone();
+        let photo = self.library.photo(id);
+        let edits = &self.library.info(id).edits;
         let stand_in = || {
             let (w, h) = fit(4., 3., max_width, max_height);
             div().w(px(w)).h(px(h)).bg(color(CHROME))
         };
-        match self.thumbs.get(&photo, &edits, window, cx) {
+        match self.thumbs.get(photo, edits, window, cx) {
             Thumb::Ready(image) => {
                 let pixels = image.size(0);
                 let (w, h) = fit(
