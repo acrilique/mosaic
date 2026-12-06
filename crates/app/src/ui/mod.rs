@@ -17,6 +17,9 @@ mod organise;
 #[cfg(test)]
 mod organise_tests;
 mod panel;
+mod show;
+#[cfg(test)]
+mod show_tests;
 mod tags;
 #[cfg(test)]
 mod tests;
@@ -34,6 +37,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{Theme, ThemeMode, VirtualListScrollHandle, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Bounds, ClickEvent, Context, Entity, FocusHandle, Hsla,
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, PathPromptOptions,
@@ -68,7 +72,14 @@ actions!(
         Hide,
         Unhide,
         ToggleTags,
-        SelectAll
+        SelectAll,
+        ZoomIn,
+        ZoomOut,
+        ZoomFit,
+        ZoomActual,
+        FullScreen,
+        Slideshow,
+        PlayPause
     ]
 );
 
@@ -145,6 +156,21 @@ struct Viewer {
     previews_task: Option<Task<()>>,
     /// Where the picture was last drawn in the window.
     bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// Screen pixels per pixel of the photo; `None` shows it whole,
+    /// whatever the size of the view.
+    zoom: Option<f32>,
+    /// How far the middle of a zoomed picture is from the middle of the view.
+    pan: (f32, f32),
+    /// Where the drag that moves the picture last was.
+    pan_from: Option<gpui_kit::Point<Pixels>>,
+    /// The photo at its full size, read once it is zoomed into further
+    /// than `working` has pixels for.
+    full: Option<Arc<mosaic_library::Working>>,
+    full_task: Option<Task<()>>,
+    /// Whether `image` was drawn from `full`.
+    sharp: bool,
+    /// Where the part of the window the picture is in was last drawn.
+    room: Rc<std::cell::Cell<Bounds<Pixels>>>,
 }
 
 /// Remembers what was at the top of the thumbnail view, so it can be put
@@ -185,6 +211,7 @@ pub struct MosaicApp {
     pub(crate) thumbs: ThumbStore,
     thumb_size: f32,
     slider: Entity<SliderState>,
+    zoom_slider: Entity<SliderState>,
     search: Entity<InputState>,
     date_slider: Entity<SliderState>,
     /// The caption under the picture in the viewer.
@@ -238,6 +265,8 @@ pub struct MosaicApp {
     selected: Vec<PhotoId>,
     range_start: Option<(Key, usize)>,
     viewer: Option<Viewer>,
+    /// The open photo has the whole screen, for a slideshow or without.
+    show: Option<show::Show>,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -320,19 +349,33 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-shift-h", Unhide, Some("Mosaic")),
         KeyBinding::new("ctrl-t", ToggleTags, Some("Mosaic")),
         KeyBinding::new("ctrl-a", SelectAll, Some("Mosaic")),
+        KeyBinding::new("ctrl-=", ZoomIn, Some("Mosaic")),
+        KeyBinding::new("ctrl-+", ZoomIn, Some("Mosaic")),
+        KeyBinding::new("ctrl--", ZoomOut, Some("Mosaic")),
+        KeyBinding::new("ctrl-0", ZoomFit, Some("Mosaic")),
+        KeyBinding::new("ctrl-1", ZoomActual, Some("Mosaic")),
+        KeyBinding::new("f11", FullScreen, Some("Mosaic")),
+        KeyBinding::new("ctrl-4", Slideshow, Some("Mosaic")),
+        // With the photo alone on the screen only these keys do anything:
+        // nothing shows what Delete or Ctrl+H would have done.
+        KeyBinding::new("escape", Back, Some("Show")),
+        KeyBinding::new("left", Previous, Some("Show")),
+        KeyBinding::new("right", Next, Some("Show")),
+        KeyBinding::new("space", PlayPause, Some("Show")),
+        KeyBinding::new("ctrl-=", ZoomIn, Some("Show")),
+        KeyBinding::new("ctrl-+", ZoomIn, Some("Show")),
+        KeyBinding::new("ctrl--", ZoomOut, Some("Show")),
+        KeyBinding::new("ctrl-0", ZoomFit, Some("Show")),
+        KeyBinding::new("ctrl-1", ZoomActual, Some("Show")),
+        KeyBinding::new("f11", FullScreen, Some("Show")),
+        KeyBinding::new("ctrl-4", Slideshow, Some("Show")),
     ]);
 }
 
 impl MosaicApp {
     pub fn new(config: Config, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("toolbar.search")));
-        let slider = cx.new(|_| {
-            SliderState::new()
-                .min(THUMB_MIN)
-                .max(THUMB_MAX)
-                .step(4.)
-                .default_value(THUMB_DEFAULT)
-        });
+        let ([slider, zoom_slider], size_subscriptions) = Self::size_sliders(window, cx);
         let (caption, typed) = Self::text_field(window, cx);
         let photo_caption =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr!("viewer.make_caption")));
@@ -346,13 +389,9 @@ impl MosaicApp {
                     view.change_filter(cx, |filter| filter.query = query);
                 }
             }),
-            cx.subscribe(&slider, |view, _, event: &SliderEvent, cx| {
-                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-                view.thumb_size = value.end();
-                cx.notify();
-            }),
             typed,
         ];
+        subscriptions.extend(size_subscriptions);
         subscriptions.extend(Self::organising_subscriptions(
             &date_slider,
             &photo_caption,
@@ -390,6 +429,7 @@ impl MosaicApp {
             thumbs: ThumbStore::new(config.cache_dir.join("thumbnails")),
             thumb_size: THUMB_DEFAULT,
             slider,
+            zoom_slider,
             search,
             date_slider,
             photo_caption,
@@ -419,11 +459,44 @@ impl MosaicApp {
             selected: Vec::new(),
             range_start: None,
             viewer: None,
+            show: None,
             error: None,
             _subscriptions: subscriptions,
         };
         view.open_index(window, cx);
         view
+    }
+
+    /// The sliders at the bottom right: the size of the thumbnails, and
+    /// of the open photo.
+    fn size_sliders(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ([Entity<SliderState>; 2], [Subscription; 2]) {
+        let slider = cx.new(|_| {
+            SliderState::new()
+                .min(THUMB_MIN)
+                .max(THUMB_MAX)
+                .step(4.)
+                .default_value(THUMB_DEFAULT)
+        });
+        let zoom_slider = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.005));
+        let subscriptions = [
+            cx.subscribe(&slider, |view, _, event: &SliderEvent, cx| {
+                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                view.thumb_size = value.end();
+                cx.notify();
+            }),
+            cx.subscribe_in(
+                &zoom_slider,
+                window,
+                |view, _, event: &SliderEvent, window, cx| {
+                    let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                    view.zoom_slider_moved(value.end(), window, cx);
+                },
+            ),
+        ];
+        ([slider, zoom_slider], subscriptions)
     }
 
     /// The Text tool's field, whose text goes to the caption being drawn.
@@ -1145,6 +1218,7 @@ impl MosaicApp {
 
     fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_caption(window, cx);
+        self.end_show(window, cx);
         if let Some(viewer) = self.viewer.take() {
             for image in viewer.image.into_iter().chain(viewer.previews) {
                 cx.drop_image(image, Some(window));
@@ -1161,6 +1235,9 @@ impl MosaicApp {
         let id = viewer.id;
         let path = self.library.photo(id).path.clone();
         viewer.failed = false;
+        // Of the file as it was before.
+        viewer.full = None;
+        viewer.full_task = None;
         // Replacing the task abandons a load that is still running.
         viewer.task = Some(cx.spawn_in(window, async move |view, cx| {
             let loaded = cx
@@ -1223,13 +1300,14 @@ impl MosaicApp {
             return;
         };
         viewer.id = id;
-        viewer.pixels = None;
+        let pixels = viewer.pixels.take();
         viewer.working = None;
         viewer.tool = None;
         viewer.meta = Metadata::default();
+        viewer.fit_to_view();
         // Until it is decoded the thumbnail stands in, not the previous photo.
         if let Some(old) = viewer.image.take() {
-            cx.drop_image(old, Some(window));
+            self.retire_picture(old, pixels, window, cx);
         }
         self.selected = vec![id];
         self.end_session(window, cx);
@@ -1242,7 +1320,10 @@ impl MosaicApp {
 impl Render for MosaicApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.thumbs.begin_frame();
-        let body = if self.viewer.is_some() {
+        let alone = self.show.is_some() && self.viewer.is_some();
+        let body = if alone {
+            self.render_show(window, cx).into_any_element()
+        } else if self.viewer.is_some() {
             self.render_viewer(window, cx).into_any_element()
         } else {
             self.render_library(window, cx).into_any_element()
@@ -1250,15 +1331,17 @@ impl Render for MosaicApp {
 
         v_flex()
             .id("mosaic")
-            .key_context("Mosaic")
+            .key_context(if alone { "Show" } else { "Mosaic" })
             .track_focus(&self.focus)
             .size_full()
-            .bg(color(CHROME))
+            .bg(if alone { rgb(0x000000) } else { color(CHROME) })
             .text_color(color(TEXT))
             .text_size(px(13.))
             .on_action(cx.listener(|view, _: &Back, window, cx| {
                 // Escape leaves a tool before it leaves the picture.
-                if view.viewer.as_ref().is_some_and(|v| v.tool.is_some()) {
+                if view.show.is_some() {
+                    view.leave_show(window, cx);
+                } else if view.viewer.as_ref().is_some_and(|v| v.tool.is_some()) {
                     view.cancel_tool(window, cx);
                 } else {
                     view.close_viewer(window, cx);
@@ -1268,9 +1351,30 @@ impl Render for MosaicApp {
             .on_action(cx.listener(|view, _: &Redo, window, cx| view.redo(window, cx)))
             .on_action(cx.listener(|view, _: &Save, window, cx| view.save_targets(window, cx)))
             .on_action(cx.listener(|view, _: &Previous, window, cx| {
-                view.step_viewer(false, window, cx);
+                view.step_show(false, window, cx);
             }))
-            .on_action(cx.listener(|view, _: &Next, window, cx| view.step_viewer(true, window, cx)))
+            .on_action(cx.listener(|view, _: &Next, window, cx| view.step_show(true, window, cx)))
+            .on_action(cx.listener(|view, _: &ZoomIn, window, cx| {
+                view.zoom_by(show::KEY_STEP, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ZoomOut, window, cx| {
+                view.zoom_by(1. / show::KEY_STEP, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ZoomFit, window, cx| {
+                view.set_zoom(None, None, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ZoomActual, window, cx| {
+                view.set_zoom(Some(1.), None, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &FullScreen, window, cx| {
+                view.toggle_full_screen(window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &Slideshow, window, cx| {
+                view.enter_show(true, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &PlayPause, window, cx| {
+                view.toggle_play(window, cx);
+            }))
             .on_action(cx.listener(|view, _: &OpenSelected, window, cx| {
                 if view.viewer.is_none()
                     && let Some((key, index)) = view.range_start.clone()
@@ -1300,10 +1404,14 @@ impl Render for MosaicApp {
             .on_action(cx.listener(|view, _: &RotateCounterClockwise, window, cx| {
                 view.rotate(3, window, cx);
             }))
-            .child(self.render_menu_bar(cx))
-            .child(self.render_toolbar(cx))
+            .when(!alone, |this| {
+                this.child(self.render_menu_bar(cx))
+                    .child(self.render_toolbar(cx))
+            })
             .child(body)
-            .child(self.render_status(cx))
-            .child(self.render_tray(window, cx))
+            .when(!alone, |this| {
+                this.child(self.render_status(cx))
+                    .child(self.render_tray(window, cx))
+            })
     }
 }

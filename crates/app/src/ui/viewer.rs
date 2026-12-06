@@ -19,7 +19,66 @@ const STRIP_HEIGHT: f32 = STRIP_CELL + 8.;
 const CAPTION_HEIGHT: f32 = 34.;
 const PICTURE_MARGIN: f32 = 12.;
 
+/// The part of the window the picture is shown in.
+pub(super) struct Room {
+    pub width: f32,
+    pub height: f32,
+    /// Kept free around a picture that is shown whole.
+    margin: f32,
+}
+
+impl Room {
+    /// The size at which a picture is shown whole: as large as there is
+    /// room for, but not larger than it is.
+    pub(super) fn fit(&self, (width, height): (u32, u32)) -> (f32, f32) {
+        let (width, height) = (width as f32, height as f32);
+        let (room_width, room_height) = self.inside();
+        fit(
+            width,
+            height,
+            room_width.min(width),
+            room_height.min(height),
+        )
+    }
+
+    fn inside(&self) -> (f32, f32) {
+        (
+            self.width - 2. * self.margin,
+            self.height - 2. * self.margin,
+        )
+    }
+}
+
 impl MosaicApp {
+    pub(super) fn picture_room(&self, window: &Window) -> Room {
+        let viewport = window.viewport_size();
+        let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
+        if self.show.is_some() {
+            return Room {
+                width,
+                height,
+                margin: 0.,
+            };
+        }
+        let tags = if self.settings.tags_panel {
+            TAGS_WIDTH
+        } else {
+            0.
+        };
+        let bars = MENU_HEIGHT
+            + TOOLBAR_HEIGHT
+            + STRIP_HEIGHT
+            + CAPTION_HEIGHT
+            + STATUS_HEIGHT
+            + TRAY_HEIGHT;
+        let least = 50. + 2. * PICTURE_MARGIN;
+        Room {
+            width: (width - SIDEBAR_WIDTH - tags).max(least),
+            height: (height - bars).max(least),
+            margin: PICTURE_MARGIN,
+        }
+    }
+
     pub(super) fn render_viewer(
         &mut self,
         window: &mut Window,
@@ -29,24 +88,8 @@ impl MosaicApp {
             return div().into_any_element();
         };
         let id = viewer.id;
-        let tags = if self.settings.tags_panel {
-            TAGS_WIDTH
-        } else {
-            0.
-        };
-
-        let viewport = window.viewport_size();
-        let room_width =
-            (f32::from(viewport.width) - SIDEBAR_WIDTH - tags - 2. * PICTURE_MARGIN).max(50.);
-        let bars = MENU_HEIGHT
-            + TOOLBAR_HEIGHT
-            + STRIP_HEIGHT
-            + CAPTION_HEIGHT
-            + STATUS_HEIGHT
-            + TRAY_HEIGHT;
-        let room_height = (f32::from(viewport.height) - bars - 2. * PICTURE_MARGIN).max(50.);
-
-        let picture = self.render_picture(room_width, room_height, window, cx);
+        let room_width = self.picture_room(window).inside().0;
+        let room = self.render_room(window, cx);
 
         h_flex()
             .flex_1()
@@ -61,24 +104,15 @@ impl MosaicApp {
                     // On the whole area, so a drag may leave the picture.
                     .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, window, cx| {
                         if event.pressed_button == Some(MouseButton::Left) {
-                            view.picture_move(event.position, window, cx);
+                            view.drag_move(event.position, window, cx);
                         }
                     }))
                     .on_mouse_up(
                         MouseButton::Left,
-                        cx.listener(|view, _: &MouseUpEvent, _, cx| view.picture_up(cx)),
+                        cx.listener(|view, _: &MouseUpEvent, _, cx| view.drag_up(cx)),
                     )
                     .child(self.render_filmstrip(window, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .overflow_hidden()
-                            .child(picture),
-                    )
+                    .child(room)
                     // Picasa's caption line: click and type, Enter to keep.
                     .child(
                         div()
@@ -100,12 +134,11 @@ impl MosaicApp {
             .into_any_element()
     }
 
-    /// The picture at the size that fits, with what the tool in use draws
-    /// over it.
-    fn render_picture(
+    /// The picture at the size that fits, or the one it is zoomed to, with
+    /// what the tool in use draws over it.
+    pub(super) fn render_picture(
         &mut self,
-        room_width: f32,
-        room_height: f32,
+        room: &Room,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -114,14 +147,17 @@ impl MosaicApp {
         };
         let (id, failed, pixels) = (viewer.id, viewer.failed, viewer.pixels);
         let image = viewer.image.clone();
-        match (image, pixels) {
+        let shown = viewer.shown_size(room, window.scale_factor());
+        let (room_width, room_height) = room.inside();
+        match (image, pixels.and(shown)) {
             (Some(image), Some((w, h))) => {
-                let (w, h) = (w as f32, h as f32);
-                let (w, h) = fit(w, h, room_width.min(w), room_height.min(h));
                 let bounds = viewer.bounds.clone();
                 div()
                     .id("picture")
                     .relative()
+                    .left(px(viewer.pan.0))
+                    .top(px(viewer.pan.1))
+                    .flex_none()
                     .w(px(w))
                     .h(px(h))
                     .child(

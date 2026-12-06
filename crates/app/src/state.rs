@@ -114,13 +114,29 @@ pub fn save_roots(file: &Path, roots: &[Root]) -> io::Result<()> {
     write_whole(file, text.as_bytes())
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
     pub view: View,
     pub tags_panel: bool,
+    /// How long the slideshow stays on each photo.
+    pub slideshow_seconds: u8,
+}
+
+/// The display times Picasa's slideshow offered.
+pub const SLIDESHOW_SECONDS: std::ops::RangeInclusive<u8> = 1..=20;
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            view: View::default(),
+            tags_panel: false,
+            slideshow_seconds: 3,
+        }
+    }
 }
 
 const VIEW: &str = "View";
+const SLIDESHOW: &str = "Slideshow";
 
 impl Settings {
     pub fn load(file: &Path) -> Self {
@@ -142,6 +158,11 @@ impl Settings {
                 show_hidden: on("hidden"),
             },
             tags_panel: on("tags"),
+            slideshow_seconds: doc
+                .section(SLIDESHOW)
+                .and_then(|section| section.get("seconds")?.parse().ok())
+                .filter(|seconds| SLIDESHOW_SECONDS.contains(seconds))
+                .unwrap_or(Settings::default().slideshow_seconds),
         }
     }
 
@@ -160,6 +181,8 @@ impl Settings {
         section.set("photo_sort", self.view.photo_sort.id());
         section.set("hidden", yes_no(self.view.show_hidden));
         section.set("tags", yes_no(self.tags_panel));
+        doc.section_or_insert(SLIDESHOW)
+            .set("seconds", &self.slideshow_seconds.to_string());
         write_whole(file, &doc.to_bytes())
     }
 }
@@ -294,6 +317,7 @@ mod tests {
                 show_hidden: true,
             },
             tags_panel: true,
+            slideshow_seconds: 7,
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), settings);

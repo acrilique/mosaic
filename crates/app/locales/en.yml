@@ -55,6 +55,10 @@ menu:
     open: View and Edit
     tools: Tools
     folder_manager: Folder Manager…
+    zoom_fit: Fit Picture to View
+    zoom_actual: Actual Size
+    full_screen: Full Screen
+    slideshow: Slideshow
 toolbar:
     add_folder: Add Folder…
     filters: Filters
@@ -91,6 +95,9 @@ count:
     bytes:
         one: '%{n} byte'
         other: '%{n} bytes'
+    seconds:
+        one: '%{n} second'
+        other: '%{n} seconds'
 status:
     library: '%{pictures} in %{folders}'
     saving: Saving…
@@ -102,6 +109,7 @@ tray:
     remove_star: Remove star
     rotate_cw: Rotate clockwise
     rotate_ccw: Rotate counter-clockwise
+    slideshow: Play a slideshow
 viewer:
     back: Back to Library
     failed: This picture could not be opened.
@@ -116,6 +124,14 @@ viewer:
     previous: Previous picture
     next: Next picture
     make_caption: Make a caption!
+    zoom_fit: Fit the picture to the view
+    zoom_actual: Show the picture at its actual size
+show:
+    play: Play
+    pause: Pause
+    shorter: Show each picture for less time
+    longer: Show each picture for longer
+    exit: Leave full screen
 panel:
     basic: Basic Fixes
     tuning: Tuning

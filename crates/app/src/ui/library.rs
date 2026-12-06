@@ -72,6 +72,8 @@ impl MosaicApp {
 
     fn view_menu(&self, view: &Entity<Self>) -> impl IntoElement + use<> {
         let in_viewer = self.viewer.is_some();
+        // A tool places things on the whole picture.
+        let zoomable = self.viewer.as_ref().is_some_and(|v| v.tool.is_none());
         let shown = self.settings.view;
         let tags = self.settings.tags_panel;
         let view = view.clone();
@@ -109,6 +111,29 @@ impl MosaicApp {
                     })
                     .checked(tags),
                 )
+                .separator()
+                .item(
+                    menu_item(&view, tr!("menu.zoom_fit"), |view, window, cx| {
+                        view.set_zoom(None, None, window, cx);
+                    })
+                    .disabled(!zoomable),
+                )
+                .item(
+                    menu_item(&view, tr!("menu.zoom_actual"), |view, window, cx| {
+                        view.set_zoom(Some(1.), None, window, cx);
+                    })
+                    .disabled(!zoomable),
+                )
+                .item(menu_item(
+                    &view,
+                    tr!("menu.full_screen"),
+                    MosaicApp::toggle_full_screen,
+                ))
+                .item(menu_item(
+                    &view,
+                    tr!("menu.slideshow"),
+                    |view, window, cx| view.enter_show(true, window, cx),
+                ))
                 .separator()
                 .item(
                     menu_item(&view, tr!("menu.library_view"), MosaicApp::close_viewer)

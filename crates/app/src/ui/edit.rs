@@ -400,6 +400,13 @@ impl Viewer {
             previews_for: None,
             previews_task: None,
             bounds: Rc::new(Cell::new(Bounds::default())),
+            zoom: None,
+            pan: (0., 0.),
+            pan_from: None,
+            full: None,
+            full_task: None,
+            sharp: false,
+            room: Rc::new(Cell::new(Bounds::default())),
         }
     }
 
@@ -504,7 +511,12 @@ impl MosaicApp {
         let Some(viewer) = &mut self.viewer else {
             return;
         };
-        let Some(working) = viewer.working.clone() else {
+        // A slider being dragged is followed on the smaller picture even
+        // when zoomed in: the full one takes too long to keep up with it.
+        let full = viewer.full.clone().filter(|_| viewer.wants_full());
+        let full = full.filter(|_| viewer.pending.is_none());
+        let sharp = full.is_some();
+        let Some(working) = full.or_else(|| viewer.working.clone()) else {
             return;
         };
         let id = viewer.id;
@@ -520,6 +532,7 @@ impl MosaicApp {
                             cx.drop_image(old, Some(window));
                         }
                         viewer.pixels = Some(pixels);
+                        viewer.sharp = sharp;
                     }
                     _ => cx.drop_image(image, Some(window)),
                 }
@@ -982,7 +995,7 @@ impl MosaicApp {
             }
             _ => None,
         };
-        viewer.tool = Some(Tool::Crop {
+        viewer.use_tool(Tool::Crop {
             rect,
             shape: 0,
             turned: false,
@@ -1046,7 +1059,7 @@ impl MosaicApp {
             .unwrap_or(0.);
         self.set_knob(Knob::Straighten, amount, window, cx);
         if let Some(viewer) = &mut self.viewer {
-            viewer.tool = Some(Tool::Straighten { amount });
+            viewer.use_tool(Tool::Straighten { amount });
         }
         cx.notify();
     }
@@ -1069,7 +1082,7 @@ impl MosaicApp {
         });
         let (size, angle, opacity) = (block.size, block.rotation, block.style.opacity);
         let text = block.text.replace('\n', " ");
-        viewer.tool = Some(Tool::Text {
+        viewer.use_tool(Tool::Text {
             block,
             others,
             grab: None,
@@ -1102,7 +1115,7 @@ impl MosaicApp {
             self.set_knob(knob, setting.position(value), window, cx);
         }
         if let Some(viewer) = &mut self.viewer {
-            viewer.tool = Some(Tool::Effect {
+            viewer.use_tool(Tool::Effect {
                 effect,
                 values,
                 colour: [255; 3],
@@ -1115,7 +1128,7 @@ impl MosaicApp {
 
     pub(super) fn start_neutral_pick(&mut self, cx: &mut Context<Self>) {
         if let Some(viewer) = &mut self.viewer {
-            viewer.tool = Some(Tool::PickNeutral);
+            viewer.use_tool(Tool::PickNeutral);
         }
         cx.notify();
     }

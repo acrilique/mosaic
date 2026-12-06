@@ -122,6 +122,81 @@ impl MosaicApp {
             }))
     }
 
+    fn slideshow_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        Button::new("slideshow")
+            .large()
+            .icon(Glyph::Play)
+            .tooltip(tr!("tray.slideshow"))
+            .disabled(self.library.photo_count() == 0)
+            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                view.enter_show(true, window, cx);
+            }))
+    }
+
+    /// The bottom right, as in Picasa: how large the thumbnails are, or
+    /// the open photo.
+    fn size_controls(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui_kit::AnyElement> {
+        if self.viewer.is_none() {
+            let small = Icon::new(IconName::GalleryVerticalEnd).xsmall();
+            let large = Icon::new(IconName::GalleryVerticalEnd);
+            let slider = div().w(px(150.)).child(Slider::new(&self.slider));
+            return vec![
+                small.text_color(color(MUTED)).into_any_element(),
+                slider.into_any_element(),
+                large.text_color(color(MUTED)).into_any_element(),
+                div().w_2().into_any_element(),
+            ];
+        }
+        // A tool places things on the whole picture.
+        let fixed = self.viewer.as_ref().is_none_or(|v| v.tool.is_some());
+        let zoom = self.zoom(window);
+        let whole = self.viewer.as_ref().is_some_and(|v| v.zoom.is_none());
+        let actual = zoom.is_some_and(|zoom| (zoom - 1.).abs() < 0.001);
+        // The slider follows what the wheel and the keys do.
+        let position = self.zoom_position(window);
+        if (self.zoom_slider.read(cx).value().end() - position).abs() > 0.001 {
+            self.zoom_slider
+                .update(cx, |slider, cx| slider.set_value(position, window, cx));
+        }
+        let percent = zoom.map_or_default(|zoom| format!("{:.0}%", zoom * 100.));
+        vec![
+            Button::new("zoom-fit")
+                .icon(Glyph::Maximize)
+                .tooltip(tr!("viewer.zoom_fit"))
+                .when(whole, ButtonVariants::primary)
+                .selected(whole)
+                .disabled(fixed)
+                .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                    view.set_zoom(None, None, window, cx);
+                }))
+                .into_any_element(),
+            Button::new("zoom-actual")
+                .label("1:1")
+                .tooltip(tr!("viewer.zoom_actual"))
+                .when(actual, ButtonVariants::primary)
+                .selected(actual)
+                .disabled(fixed)
+                .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                    view.set_zoom(Some(1.), None, window, cx);
+                }))
+                .into_any_element(),
+            div()
+                .w(px(130.))
+                .child(Slider::new(&self.zoom_slider).disabled(fixed))
+                .into_any_element(),
+            div()
+                .w(px(44.))
+                .text_size(px(12.))
+                .text_color(color(MUTED))
+                .child(SharedString::from(percent))
+                .into_any_element(),
+        ]
+    }
+
     pub(super) fn render_tray(
         &mut self,
         window: &mut Window,
@@ -216,17 +291,9 @@ impl MosaicApp {
                     })),
             )
             .child(self.album_button(none, cx))
+            .child(self.slideshow_button(cx))
             .child(div().flex_1())
             .child(self.tags_button(cx))
-            .when(self.viewer.is_none(), |this| {
-                this.child(
-                    Icon::new(IconName::GalleryVerticalEnd)
-                        .xsmall()
-                        .text_color(color(MUTED)),
-                )
-                .child(div().w(px(150.)).child(Slider::new(&self.slider)))
-                .child(Icon::new(IconName::GalleryVerticalEnd).text_color(color(MUTED)))
-                .child(div().w_2())
-            })
+            .children(self.size_controls(window, cx))
     }
 }

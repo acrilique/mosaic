@@ -21,6 +21,10 @@ const MAX_READY: usize = 600;
 const MAX_QUEUED: usize = 300;
 /// Longest edge of the picture the full-size view shows and edits.
 pub const WORKING_PIXELS: u32 = 2048;
+/// Longest edge of the picture drawn once that one is zoomed into further
+/// than it has pixels for. The whole of it is one texture, and a graphics
+/// card need not take a larger one.
+pub const FULL_PIXELS: u32 = 8192;
 
 #[derive(Clone)]
 pub enum Thumb {

@@ -64,9 +64,28 @@ What was found is remembered in an index, so the library is shown at once
 on the next start (50,000 photos: well under a tenth of a second) and the
 folders are looked through again behind it.
 
+## Looking at photos
+
+Double-click a photo to open it.
+
+- Zoom: the wheel zooms around the pointer, and dragging moves a picture
+  larger than the view. The slider at the bottom right does the same, with
+  buttons for the whole picture (Ctrl+0) and its actual size (1:1, Ctrl+1);
+  Ctrl+= and Ctrl+- zoom in steps. A photo is shown whole from a picture
+  of at most 2048 pixels a side; zoomed further in than that has pixels
+  for, it is read again at full size, behind the window.
+- Full screen: View > Full Screen (F11) shows the open or selected photo
+  alone on the screen. The arrow keys step, the wheel zooms, Esc leaves.
+- Slideshow: View > Slideshow (Ctrl+4), or the play button beside the
+  album button, starts from the open or selected photo and goes through
+  its album or folder as listed, edits and filters included. Space pauses,
+  the arrow keys step, Esc leaves. The buttons that come up when the
+  pointer moves also set how long each photo stays (1 to 20 seconds),
+  which is remembered.
+
 ## Editing
 
-Double-click a photo to open it. The panel on the left has Picasa's tabs:
+The panel on the left of an open photo has Picasa's tabs:
 
 - Basic Fixes: Crop (with Picasa's list of shapes), Straighten, I'm Feeling
   Lucky, Text and the Fill Light slider.
@@ -117,6 +136,15 @@ integers where Picasa used integers. What differs, knowingly:
   Picasa left it in `.picasaoriginals`.
 - Mosaic does not write to Picasa's own database, so an album made here
   reaches Picasa only through the ini files, when it reads them.
+- Full screen is a menu entry and F11, not Ctrl+Alt held down, and the
+  whole window goes full screen for it.
+- While a tool that places something on the picture is in use (Crop,
+  Straighten, Text, the Neutral Color Picker, an effect), the picture is
+  shown whole and cannot be zoomed.
+- Zoom ends at four screen pixels for each of the photo's. A photo with a
+  side longer than 8192 pixels is drawn at that size when zoomed in.
+- The slideshow only dissolves from one photo to the next, stops at the
+  last one, and has no captions, music or loop.
 
 The UI tests drive the real window headlessly. To also save pictures of it:
 
