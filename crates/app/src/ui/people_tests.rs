@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{Bounds, Pixels, ScrollDelta, point};
+use gpui_kit::{Bounds, Focusable as _, Pixels, ScrollDelta, point, px};
 use picasa_format::{FolderMeta, Rect64};
 
 use super::MosaicApp;
@@ -273,7 +273,7 @@ fn the_people_panel_names_adds_and_removes_faces() {
 
     // Typing offers the people there are, those starting with it first.
     fx.type_name(0, "jo");
-    let offered = fx.read(|view| view.suggestions("jo", Some("Maria Simó")));
+    let offered = fx.read(|view| view.suggestions("jo", Some("Maria Simó"), &[]));
     assert_eq!(offered, ["Joan"]);
     fx.shot("43-people-panel");
     // Picking one names the face: with the id this folder would use for
@@ -481,7 +481,7 @@ fn a_face_is_added_by_drawing_a_box_and_naming_it() {
     }
     // The field for the name is ready to be typed in.
     fx.act(|window, cx| window.input("jo", cx));
-    assert_eq!(fx.read(|view| view.suggestions("jo", None)), ["Joan"]);
+    assert_eq!(fx.read(|view| view.suggestions("jo", None, &[])), ["Joan"]);
     fx.shot("45-add-a-person-manually");
     fx.act(|window, cx| window.press("ctrl-a", cx));
     fx.act(|window, cx| window.input("Bernat", cx));
@@ -683,4 +683,94 @@ fn a_right_click_on_a_person_offers_what_can_be_done_to_them() {
     assert_eq!(offered, [true; 2]);
     fx.shot("50-person-menu");
     fx.act(|window, cx| window.press("escape", cx));
+}
+
+#[test]
+fn a_click_in_the_people_panel_is_not_a_click_on_the_filmstrip() {
+    // A folder with more photos than the strip above the picture has
+    // room for, and a face nobody named in one in the middle of it.
+    let dir = temp_dir("ui-people-strip");
+    build_library(&dir.join("photos"));
+    let ini = dir.join("photos/2014 Nadal/.picasa.ini");
+    let text = std::fs::read_to_string(&ini).unwrap();
+    let face = rect(0.4, 0.4, 0.6, 0.6);
+    let text = format!("{text}[foto_08.jpg]\r\nfaces={face},ffffffffffffffff\r\n");
+    std::fs::write(&ini, text).unwrap();
+    let mut fx = Fixture::start(dir);
+    let photo = fx.dir.join("photos/2014 Nadal/foto_08.jpg");
+    let (key, path) = (fx.folder_key("2014 Nadal"), photo.clone());
+    fx.update(move |view, window, cx| {
+        let id = view.library.id_of(&path).unwrap();
+        view.open_viewer(key, id, window, cx);
+    });
+    fx.act(|window, cx| window.click("people", cx));
+    let open = |fx: &mut Fixture| {
+        fx.read(|view| {
+            let viewer = view.viewer.as_ref().expect("a photo is open");
+            view.library.photo(viewer.id).path.clone()
+        })
+    };
+    assert_eq!(open(&mut fx), photo);
+    assert_eq!(fx.faces(), [None]);
+
+    // No thumbnail of the strip reaches beside the picture's own part
+    // of the window, where the panel is.
+    let mut field = Bounds::default();
+    let mut strip = Vec::new();
+    fx.act(|window, _| {
+        field = window.find(("face-name", 0usize)).bounds();
+        strip = (0..14usize)
+            .filter_map(|at| Some(window.try_find(("strip", at))?.bounds()))
+            .collect();
+    });
+    assert!(strip.len() > 3, "{strip:?}");
+    let panel = field.origin.x - px(60.);
+    for thumbnail in &strip {
+        assert!(
+            thumbnail.origin.x + thumbnail.size.width <= panel,
+            "{thumbnail:?} reaches the panel at {panel:?}"
+        );
+    }
+
+    // Wherever the field is clicked, it takes the click: the photo
+    // stays, and what is typed is the name.
+    let width = f32::from(field.size.width);
+    for across in [2., width / 4., width / 2., width - 2.] {
+        fx.act(|window, cx| {
+            window.click_at(("face-name", 0usize), point(px(across), px(6.)), cx);
+        });
+        assert_eq!(
+            open(&mut fx),
+            photo,
+            "clicked {across} pixels into the field"
+        );
+        let view = fx.view.clone();
+        let mut focused = false;
+        fx.act(|window, cx| {
+            let input = view.read(cx).viewer.as_ref().unwrap().faces[0]
+                .input
+                .clone();
+            focused = input.focus_handle(cx).is_focused(window);
+        });
+        assert!(focused, "clicked {across} pixels into the field");
+    }
+    // Nor is it a click on the picture, zoomed until it is far larger
+    // than its part of the window: nothing is moved or drawn on it.
+    fx.update(|view, window, cx| view.set_zoom(Some(4.), None, window, cx));
+    let placed = |fx: &mut Fixture| {
+        fx.read(|view| {
+            let viewer = view.viewer.as_ref().unwrap();
+            (viewer.pan, viewer.pan_from.is_some(), viewer.tool.is_some())
+        })
+    };
+    let before = placed(&mut fx);
+    fx.act(|window, cx| {
+        window.click_at(("face-name", 0usize), point(px(2.), px(6.)), cx);
+    });
+    assert_eq!(placed(&mut fx), before);
+    assert_eq!(open(&mut fx), photo);
+    fx.act(|window, cx| window.input("Pere", cx));
+    fx.act(|window, cx| window.press("enter", cx));
+    assert_eq!(fx.faces(), [Some("Pere".to_owned())]);
+    assert_eq!(open(&mut fx), photo);
 }

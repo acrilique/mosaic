@@ -1,9 +1,11 @@
-//! Looks through the library for faces, behind everything else.
+//! Looks through the library for faces, and at what each looks like,
+//! behind everything else.
 //!
 //! This is not work the app is `busy` with: nothing it does touches a
 //! photo or an ini, so starring, editing, saving and moving go on beside
 //! it. What it finds is only kept in the cache, and joins the faces of the
-//! ini in what [`model::PhotoInfo`] says of a photo.
+//! ini in what [`model::PhotoInfo`] says of a photo. Which of the faces
+//! look alike is worked out from there by [`super::alike`].
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -15,7 +17,8 @@ use gpui_kit::{
     ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _, Priority,
     SharedString, Styled as _, Task, TestSupportExt as _, Window, div,
 };
-use mosaic_library::detect::{Detector, ScanError, Scanned};
+use mosaic_library::detect::{ScanError, Scanned};
+use mosaic_library::recognise::{self, Looked};
 use mosaic_library::scan::Stamp;
 
 use super::*;
@@ -25,11 +28,14 @@ use super::*;
 /// has its turn in a fraction of a second.
 const ROUND: usize = 4;
 
-type Looked = (PathBuf, Stamp, Result<Scanned, ScanError>);
+/// A photo to look at: with the faces found in it before, if only what
+/// they look like is still to be worked out.
+type Waiting = (PathBuf, Stamp, Option<Scanned>);
+type Seen = (PathBuf, Stamp, Result<Looked, ScanError>);
 
 pub(super) struct FaceScan {
     /// The photos still to look at, the next one first.
-    queue: VecDeque<(PathBuf, Stamp)>,
+    queue: VecDeque<Waiting>,
     /// How many photos have been looked at since there last were none to.
     pub done: usize,
     /// Until the app is closed; unlike the setting it is not remembered.
@@ -60,21 +66,21 @@ impl FaceScan {
         self.queue.len() + self.in_hand.len()
     }
 
-    fn set_queue(&mut self, photos: Vec<(PathBuf, Stamp)>) {
+    fn set_queue(&mut self, photos: Vec<Waiting>) {
         self.queue = photos.into();
         if self.task.is_none() {
             self.done = 0;
         }
     }
 
-    fn take_round(&mut self) -> Vec<Vec<(PathBuf, Stamp)>> {
+    fn take_round(&mut self) -> Vec<Vec<Waiting>> {
         let mut round = Vec::new();
         for _ in 0..self.workers {
             let share = self.queue.len().min(ROUND);
             if share > 0 {
-                let photos: Vec<(PathBuf, Stamp)> = self.queue.drain(..share).collect();
+                let photos: Vec<Waiting> = self.queue.drain(..share).collect();
                 self.in_hand
-                    .extend(photos.iter().map(|(path, _)| path.clone()));
+                    .extend(photos.iter().map(|(path, ..)| path.clone()));
                 round.push(photos);
             }
         }
@@ -82,15 +88,11 @@ impl FaceScan {
     }
 }
 
-fn look(photos: Vec<(PathBuf, Stamp)>) -> Vec<Looked> {
-    let detector = Detector::shared();
+fn look(photos: Vec<Waiting>) -> Vec<Seen> {
     photos
         .into_iter()
-        .map(|(path, stamp)| {
-            let looked = match &detector {
-                Ok(detector) => detector.scan(&path),
-                Err(e) => Err(ScanError::Detector(e.to_string())),
-            };
+        .map(|(path, stamp, known)| {
+            let looked = recognise::look(&path, known.as_ref());
             (path, stamp, looked)
         })
         .collect()
@@ -106,12 +108,12 @@ impl MosaicApp {
         let mut unscanned = self.library.unscanned();
         // Those being looked at at this moment are not looked at twice.
         let in_hand = &self.face_scan.in_hand;
-        unscanned.retain(|(path, _)| !in_hand.contains(path));
+        unscanned.retain(|(path, ..)| !in_hand.contains(path));
         // The photo being looked at by the user first: its faces are the
         // ones waited for.
         if let Some(viewer) = &self.viewer {
             let open = &self.library.photo(viewer.id).path;
-            if let Some(at) = unscanned.iter().position(|(path, _)| path == open) {
+            if let Some(at) = unscanned.iter().position(|(path, ..)| path == open) {
                 unscanned.swap(0, at);
             }
         }
@@ -123,7 +125,7 @@ impl MosaicApp {
     /// Moves a photo to the front of those waiting to be looked at.
     pub(super) fn find_faces_first(&mut self, path: &Path) {
         let queue = &mut self.face_scan.queue;
-        if let Some(at) = queue.iter().position(|(waiting, _)| waiting == path)
+        if let Some(at) = queue.iter().position(|(waiting, ..)| waiting == path)
             && let Some(photo) = queue.remove(at)
         {
             queue.push_front(photo);
@@ -151,7 +153,7 @@ impl MosaicApp {
                 }
                 // After whatever else is waiting for a processor: a
                 // thumbnail, an edit, a save.
-                let looking: Vec<Task<Vec<Looked>>> = round
+                let looking: Vec<Task<Vec<Seen>>> = round
                     .into_iter()
                     .map(|photos| {
                         cx.background_executor()
@@ -180,7 +182,7 @@ impl MosaicApp {
         }));
     }
 
-    fn faces_looked_for(&mut self, looked: Vec<Looked>, cx: &mut Context<Self>) {
+    fn faces_looked_for(&mut self, looked: Vec<Seen>, cx: &mut Context<Self>) {
         self.face_scan.done += looked.len();
         for (path, _, _) in &looked {
             self.face_scan.in_hand.remove(path);
@@ -188,13 +190,16 @@ impl MosaicApp {
         let mut found = Vec::new();
         for (path, stamp, scanned) in looked {
             match scanned {
-                Ok(scanned) => found.push((path, stamp, scanned)),
+                Ok(looked) => found.push((path, stamp, looked)),
                 // Noted as having no faces, or it would be opened again
                 // at every start.
                 Err(ScanError::Undecodable(_)) => {
-                    let nothing = Scanned {
-                        orientation: 1,
-                        faces: Vec::new(),
+                    let nothing = Looked {
+                        scanned: Scanned {
+                            orientation: 1,
+                            faces: Vec::new(),
+                        },
+                        embeddings: Vec::new(),
                     };
                     found.push((path, stamp, nothing));
                 }
@@ -218,6 +223,9 @@ impl MosaicApp {
         }
         // Without it the photos are only looked at again another day.
         let _ = self.library.save_found();
+        // Also when nothing that is drawn moved: a face of the ini that
+        // was found again can now be compared with the others.
+        self.compare_faces(cx);
         cx.notify();
     }
 

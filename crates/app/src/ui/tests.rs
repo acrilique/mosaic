@@ -301,12 +301,40 @@ fn first_thumb_row(view: &MosaicApp, title: &str) -> usize {
         .iter()
         .position(|c| c.title == title)
         .expect("collection");
+    // Under "Unnamed" there are faces, not photos: the first row of those.
+    let first = |row: &Row| {
+        matches!(
+            row,
+            Row::Thumbs { start: 0, .. } | Row::Faces { .. } | Row::Loners { .. }
+        )
+    };
     view.rows
         .iter()
-        .position(
-            |row| matches!(row, Row::Thumbs { collection: c, start: 0, .. } if *c == collection),
-        )
+        .position(|row| row.collection() == collection && first(row))
         .expect("row")
+}
+
+/// Where a face of a photo is among those shown under "Unnamed": what
+/// its small picture is called.
+pub(super) fn face_of(view: &MosaicApp, photo: PhotoId) -> Option<(&'static str, usize)> {
+    let groups = &view.library.face_groups;
+    view.rows.iter().enumerate().find_map(|(row, shown)| {
+        let faces: Vec<PhotoId> = match *shown {
+            Row::Faces {
+                group, start, end, ..
+            } => groups[group].faces[start..end]
+                .iter()
+                .map(|f| f.photo)
+                .collect(),
+            Row::Loners { start, end, .. } => {
+                let loners = groups[start..end].iter();
+                loners.map(|group| group.faces[0].photo).collect()
+            }
+            _ => Vec::new(),
+        };
+        let column = faces.iter().position(|shown| *shown == photo)?;
+        Some(("face", row * 1000 + column))
+    })
 }
 
 #[test]
@@ -455,7 +483,17 @@ impl Fixture {
 
     pub(super) fn open(&mut self, title: &str, photo: usize) {
         let row = show(self, title);
-        self.act(|window, cx| window.double_click(("thumb", row * 1000 + photo), cx));
+        // "Unnamed" shows faces: the photo is opened from one of its own.
+        let title = title.to_owned();
+        let face = self.read(move |view| {
+            let c = view.library.collections.iter().find(|c| c.title == title);
+            let c = c.filter(|c| c.key == Key::Unnamed)?;
+            face_of(view, *c.photos.get(photo)?)
+        });
+        match face {
+            Some(face) => self.act(|window, cx| window.double_click(face, cx)),
+            None => self.act(|window, cx| window.double_click(("thumb", row * 1000 + photo), cx)),
+        }
     }
 }
 

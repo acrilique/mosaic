@@ -2,15 +2,17 @@
 //! it shows, how the library is laid out, the albums and the people.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use mosaic_library::export::{Quality, Size};
+use mosaic_library::likeness::{self, Thresholds};
 use mosaic_library::print::{Fit, Label, Layout, Paper};
 use picasa_format::{Album, FolderMeta, IniDocument, Rect64};
 
-use crate::model::{FolderSort, FolderView, Ignored, PhotoSort, View};
+use crate::model::{FolderSort, FolderView, Ignored, PhotoSort, Refusal, View};
 
 /// The three things Picasa's Folder Manager can say about a folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,6 +192,9 @@ pub struct Settings {
     pub face_boxes: bool,
     /// Whether the photos are looked through for faces.
     pub face_detection: bool,
+    /// Picasa's two sliders: how alike faces must be to be shown as one
+    /// group, and to be asked about for a person.
+    pub alike: Thresholds,
     /// How long the slideshow stays on each photo.
     pub slideshow_seconds: u8,
     pub export: ExportSettings,
@@ -207,6 +212,7 @@ impl Default for Settings {
             people_panel: false,
             face_boxes: true,
             face_detection: true,
+            alike: Thresholds::default(),
             slideshow_seconds: 3,
             export: ExportSettings::default(),
             print: PrintSettings::default(),
@@ -228,6 +234,12 @@ impl Settings {
         let export = |key: &str| doc.section(EXPORT).and_then(|section| section.get(key));
         let print = |key: &str| doc.section(PRINT).and_then(|section| section.get(key));
         let defaults = Settings::default();
+        let alike = |key: &str, otherwise: f32| {
+            let said = doc.section(FACES).and_then(|section| section.get(key));
+            said.and_then(|said| said.parse::<f32>().ok())
+                .filter(|level| (likeness::LEAST..=likeness::MOST).contains(level))
+                .unwrap_or(otherwise)
+        };
         Settings {
             view: View {
                 folders: get("folders")
@@ -249,6 +261,10 @@ impl Settings {
                 .section(FACES)
                 .and_then(|section| section.get("detect"))
                 .map_or(defaults.face_detection, |detect| detect == "yes"),
+            alike: Thresholds {
+                group: alike("group", defaults.alike.group),
+                suggest: alike("suggest", defaults.alike.suggest),
+            },
             slideshow_seconds: doc
                 .section(SLIDESHOW)
                 .and_then(|section| section.get("seconds")?.parse().ok())
@@ -317,8 +333,10 @@ impl Settings {
         section.set("tags", yes_no(self.tags_panel));
         section.set("people", yes_no(self.people_panel));
         section.set("faces", yes_no(self.face_boxes));
-        doc.section_or_insert(FACES)
-            .set("detect", yes_no(self.face_detection));
+        let section = doc.section_or_insert(FACES);
+        section.set("detect", yes_no(self.face_detection));
+        section.set("group", &format!("{:.2}", self.alike.group));
+        section.set("suggest", &format!("{:.2}", self.alike.suggest));
         doc.section_or_insert(SLIDESHOW)
             .set("seconds", &self.slideshow_seconds.to_string());
 
@@ -594,6 +612,148 @@ impl IgnoredFaces {
     }
 }
 
+/// What the user said of faces nobody named: that one is not a person's,
+/// or not one of the faces it was shown with. Kept with the settings,
+/// like what was ignored and for the same reasons, and by the photo's
+/// path and the face's rectangle like it.
+///
+/// A person is known by name, as everywhere here; the lines of somebody
+/// renamed follow them, and those of somebody removed go.
+///
+/// One answer to a line: the rectangle, a tab, the person's name (none
+/// for a face that is to stay on its own), a tab, the path.
+#[derive(Debug, Default)]
+pub struct RefusedFaces {
+    file: Option<PathBuf>,
+    by_photo: BTreeMap<PathBuf, Vec<Refusal>>,
+}
+
+impl RefusedFaces {
+    pub fn load(file: Option<PathBuf>) -> Self {
+        let text = file
+            .as_ref()
+            .and_then(|file| std::fs::read_to_string(file).ok());
+        let mut by_photo: BTreeMap<PathBuf, Vec<Refusal>> = BTreeMap::new();
+        for line in text.unwrap_or_default().lines() {
+            let mut parts = line.splitn(3, '\t');
+            let (Some(rect), Some(person), Some(path)) = (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            let Some(rect) = Rect64::parse(rect).filter(|_| !path.is_empty()) else {
+                continue;
+            };
+            let person = Some(person.to_owned()).filter(|person| !person.is_empty());
+            let list = by_photo.entry(PathBuf::from(path)).or_default();
+            list.push(Refusal { rect, person });
+        }
+        RefusedFaces { file, by_photo }
+    }
+
+    pub fn all(&self) -> HashMap<PathBuf, Vec<Refusal>> {
+        let photos = self.by_photo.iter();
+        photos
+            .map(|(path, list)| (path.clone(), list.clone()))
+            .collect()
+    }
+
+    pub fn add(&mut self, photo: &Path, refusal: Refusal) -> io::Result<()> {
+        let list = self.by_photo.entry(photo.to_owned()).or_default();
+        if list.contains(&refusal) {
+            return Ok(());
+        }
+        list.push(refusal);
+        self.save()
+    }
+
+    /// Takes back that a face is not a person's: somebody just said it is.
+    pub fn allow(&mut self, photo: &Path, rect: Rect64, person: &str) -> io::Result<()> {
+        let Some(list) = self.by_photo.get_mut(photo) else {
+            return Ok(());
+        };
+        let before = list.len();
+        list.retain(|known| known.rect != rect || known.person.as_deref() != Some(person));
+        if list.len() == before {
+            return Ok(());
+        }
+        if list.is_empty() {
+            self.by_photo.remove(photo);
+        }
+        self.save()
+    }
+
+    /// For a person who got another name, or was found to be somebody
+    /// else there is: what was not theirs is not theirs under that name.
+    pub fn renamed(&mut self, from: &str, to: &str) -> io::Result<()> {
+        let mut any = false;
+        for list in self.by_photo.values_mut() {
+            for refusal in list.iter_mut() {
+                if refusal.person.as_deref() == Some(from) {
+                    refusal.person = Some(to.to_owned());
+                    any = true;
+                }
+            }
+            let mut kept: Vec<Refusal> = Vec::with_capacity(list.len());
+            for refusal in list.drain(..) {
+                if !kept.contains(&refusal) {
+                    kept.push(refusal);
+                }
+            }
+            *list = kept;
+        }
+        if any { self.save() } else { Ok(()) }
+    }
+
+    /// For a person who was removed: a new one of that name is nobody
+    /// anything was said of.
+    pub fn forget(&mut self, person: &str) -> io::Result<()> {
+        let before: usize = self.by_photo.values().map(Vec::len).sum();
+        for list in self.by_photo.values_mut() {
+            list.retain(|refusal| refusal.person.as_deref() != Some(person));
+        }
+        self.by_photo.retain(|_, list| !list.is_empty());
+        if before == self.by_photo.values().map(Vec::len).sum::<usize>() {
+            return Ok(());
+        }
+        self.save()
+    }
+
+    /// For photos the app itself renamed or moved, each from one path to
+    /// another.
+    pub fn moved(&mut self, moves: &[(PathBuf, PathBuf)]) -> io::Result<()> {
+        let mut any = false;
+        for (from, to) in moves {
+            if let Some(list) = self.by_photo.remove(from) {
+                self.by_photo.insert(to.clone(), list);
+                any = true;
+            }
+        }
+        if any { self.save() } else { Ok(()) }
+    }
+
+    fn save(&self) -> io::Result<()> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut text = String::new();
+        for (path, list) in &self.by_photo {
+            // As for what is ignored: a line is one answer.
+            let path = path.to_string_lossy();
+            if path.contains(['\n', '\r']) {
+                continue;
+            }
+            for refusal in list {
+                let person = refusal.person.as_deref().unwrap_or_default();
+                let _ = writeln!(text, "{}\t{person}\t{path}", refusal.rect.to_hex());
+            }
+        }
+        write_whole(file, text.as_bytes())
+    }
+}
+
 /// An album id in the form of Picasa's: 32 hexadecimal digits.
 pub fn new_token() -> String {
     let random = || {
@@ -684,6 +844,10 @@ mod tests {
             people_panel: false,
             face_boxes: false,
             face_detection: false,
+            alike: Thresholds {
+                group: 0.55,
+                suggest: 0.35,
+            },
             slideshow_seconds: 7,
             export: ExportSettings {
                 location: Some(PathBuf::from("/media/usb stick/Per enviar")),
@@ -786,6 +950,73 @@ mod tests {
         .unwrap();
         let ignored = IgnoredFaces::load(Some(file));
         assert_eq!(ignored.all().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_a_face_is_not_is_remembered_by_photo_and_person() {
+        let dir = temp_dir("refused");
+        let file = dir.join("nested/refused-faces.txt");
+        let mut refused = RefusedFaces::load(Some(file.clone()));
+        assert!(refused.all().is_empty());
+        let rect = |hex: &str| Rect64::parse(hex).unwrap();
+        let not = |hex: &str, person: Option<&str>| Refusal {
+            rect: rect(hex),
+            person: person.map(str::to_owned),
+        };
+        let odd = Path::new("/fotos/2011, estiu/a\tb = [c].jpg");
+        refused
+            .add(odd, not("3f845bcb59418507", Some("Maria Simó")))
+            .unwrap();
+        refused
+            .add(odd, not("3f845bcb59418507", Some("Pere")))
+            .unwrap();
+        refused
+            .add(odd, not("3f845bcb59418507", Some("Pere")))
+            .unwrap();
+        refused.add(odd, not("a3d70a3d70a3", None)).unwrap();
+        refused
+            .add(Path::new("/fotos/z.jpg"), not("1", Some("Pere")))
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "3f845bcb59418507\tMaria Simó\t/fotos/2011, estiu/a\tb = [c].jpg\n\
+             3f845bcb59418507\tPere\t/fotos/2011, estiu/a\tb = [c].jpg\n\
+             a3d70a3d70a3\t\t/fotos/2011, estiu/a\tb = [c].jpg\n\
+             1\tPere\t/fotos/z.jpg\n"
+        );
+        let mut refused = RefusedFaces::load(Some(file.clone()));
+        assert_eq!(refused.all()[odd].len(), 3);
+
+        // Pere turns out to be Maria; then Maria is removed.
+        refused.renamed("Pere", "Maria Simó").unwrap();
+        let all = refused.all();
+        assert_eq!(
+            all[odd],
+            [
+                not("3f845bcb59418507", Some("Maria Simó")),
+                not("a3d70a3d70a3", None)
+            ]
+        );
+        refused
+            .moved(&[(odd.to_owned(), PathBuf::from("/altres/d.jpg"))])
+            .unwrap();
+        refused
+            .allow(Path::new("/fotos/z.jpg"), rect("1"), "Maria Simó")
+            .unwrap();
+        refused.forget("Maria Simó").unwrap();
+        let refused = RefusedFaces::load(Some(file.clone()));
+        let all = refused.all();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[Path::new("/altres/d.jpg")], [not("a3d70a3d70a3", None)]);
+
+        // Lines that say nothing are passed over.
+        std::fs::write(
+            &file,
+            "no tab\n1\tPere\n\tPere\t/p/a.jpg\nxyz\t\t/p/b.jpg\n2\t\t/p/c.jpg\n",
+        )
+        .unwrap();
+        assert_eq!(RefusedFaces::load(Some(file)).all().len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -58,6 +58,7 @@ menu:
     face_detection: Activa la detecció de cares
     pause_face_scan: Atura la cerca de cares
     resume_face_scan: Reprèn la cerca de cares
+    name_tags: Etiquetes de nom…
     zoom_fit: Ajusta la imatge a la vista
     zoom_actual: Mida real
     full_screen: Pantalla completa
@@ -103,6 +104,9 @@ count:
     bytes:
         one: '%{n} byte'
         other: '%{n} bytes'
+    faces:
+        one: '%{n} cara'
+        other: '%{n} cares'
     seconds:
         one: '%{n} segon'
         other: '%{n} segons'
@@ -342,6 +346,22 @@ people:
     ignore_face: Ignora aquesta cara
     ignored: Ignorades
     restore_face: Deixa d'ignorar
+    is_this: És %{name}?
+    confirm: Sí que ho és
+    reject: No ho és
+    confirm_all:
+        one: Confirma %{n} cara
+        other: Confirma aquestes %{n}
+    confirm_title: Confirma les cares
+    confirm_ok: Confirma
+    confirm_question:
+        one: Voleu posar el nom de %{name} a %{n} cara?
+        other: Voleu posar el nom de %{name} a %{n} cares?
+    undo_confirm: Desfés la confirmació
+    show_more: Mostra'n més
+    asked_of: '%{shown} de %{total} cares mostrades'
+    suggestions_for: És %{name}?
+    take_out: No és d'aquest grup
     none: No hi ha cap persona amb nom en aquesta foto.
     open_hint: Obriu una foto per posar nom a les persones que hi surten.
     draw_hint: Arrossegueu un requadre al voltant d'una cara de la foto i escriviu-ne el nom.
@@ -354,6 +374,12 @@ people:
     remove_question:
         one: Voleu treure «%{name}»? La cara de %{n} foto hi continuarà marcada, sense nom. La foto mateixa no es toca.
         other: Voleu treure «%{name}»? Les cares de %{n} fotos hi continuaran marcades, sense nom. Les fotos mateixes no es toquen.
+name_tags:
+    title: Etiquetes de nom
+    suggest: Llindar dels suggeriments
+    suggest_note: Com s'ha d'assemblar una cara a les d'una persona perquè se suggereixi aquesta persona. Més avall se'n suggereixen més, i s'erra més sovint.
+    group: Llindar dels grups
+    group_note: Com s'han d'assemblar les cares sense nom per mostrar-les com un sol grup. Més avall els grups són més grossos, amb més desconeguts barrejats.
 manager:
     title: Gestor de carpetes
     pick: Trieu una carpeta a l'esquerra.
@@ -373,6 +399,7 @@ error:
     remember_album: "No s'ha pogut recordar l'àlbum: %{error}"
     remember_person: "No s'ha pogut recordar la persona: %{error}"
     remember_ignored: "No s'ha pogut recordar la cara ignorada: %{error}"
+    remember_refused: "No s'ha pogut recordar el que s'ha dit de la cara: %{error}"
     face_detection: 'No es poden cercar cares: %{error}'
     remember_settings: "No s'ha pogut recordar la configuració: %{error}"
     export_nowhere: Trieu una carpeta on exportar.

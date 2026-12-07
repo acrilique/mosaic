@@ -13,11 +13,33 @@ library previously managed by Picasa.
   them, saves edits into the files the way Picasa did, writes captions and
   tags into them, moves, renames and deletes them along with what the ini
   says of them, exports copies of them, lays them out on pages to print,
-  looks for faces in them, and keeps an on-disk thumbnail cache and an
-  index of the library. No UI.
+  looks for faces in them and tells which of them look alike, and keeps an
+  on-disk thumbnail cache and an index of the library. No UI.
 
 - `crates/app` (`mosaic`): the window, built with gpui (through `gpui-kit`)
   and laid out like Picasa's library.
+
+## Building
+
+    cargo build --release -p mosaic
+
+The first build fetches one file that is too large to keep here (39 MB):
+the network that tells faces apart, `face_recognition_sface_2021dec.onnx`
+(see Faces, below). The build script of `crates/library` gets it with the
+system's `curl` from the OpenCV model zoo, checks its SHA-256, and puts it
+in `crates/library/models/`, where git ignores it and every later build
+finds it. A file with another checksum is never used.
+
+Without a network connection, get the file by any other means from
+<https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx>
+(38,696,353 bytes, SHA-256
+`0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79`) and
+either put it in `crates/library/models/` under that name or give its path:
+
+    MOSAIC_SFACE_MODEL=/path/to/face_recognition_sface_2021dec.onnx cargo build --release -p mosaic
+
+The build says the same when it cannot fetch the file. Nothing is fetched
+when the program runs: the file is inside it.
 
 ## Running
 
@@ -27,11 +49,11 @@ library previously managed by Picasa.
 Starring, rotating, editing, hiding, albums and the names of people write
 to the folder's `.picasa.ini`, as Picasa did. Photos themselves are only modified by File >
 Save, by a caption or a tag, and by moving, renaming or deleting them.
-Thumbnails, the index, the faces found in the photos and the pages of the
-last print go to the user cache directory (`~/.cache/mosaic` on Linux);
-which folders are shown, the settings, the lists of albums and of people
-and the faces to ignore to the configuration directory
-(`~/.config/mosaic`).
+Thumbnails, the index, the faces found in the photos with what each looks
+like and which look alike, and the pages of the last print go to the user
+cache directory (`~/.cache/mosaic` on Linux); which folders are shown, the
+settings, the lists of albums and of people, the faces to ignore and what
+you said a face is not to the configuration directory (`~/.config/mosaic`).
 
 ## Organising
 
@@ -53,7 +75,10 @@ and the faces to ignore to the configuration directory
   which is then named the same way. View > Show Faces frames the faces on
   the picture itself, each with its name. In the list on the left, a right
   click on a person renames them (to the name of somebody else: merges the
-  two, after asking) or removes them, which takes the name off their faces. A name is written, like Picasa's, as
+  two, after asking) or removes them, which takes the name off their faces. A face Mosaic
+  thinks it knows has a question under it ("Is this Maria?") with a button
+  for yes and one for no, and the people it looks like come first among
+  those offered as you type (see Faces, below). A name is written, like Picasa's, as
   the face's rectangle and a contact id in `faces=` and the id's name under
   `[Contacts2]`, in the ini of each folder with a face of theirs; Mosaic
   also keeps its own list of people, so that a person is still known when
@@ -86,8 +111,9 @@ folders are looked through again behind it.
 
 ## Faces
 
-Mosaic looks for faces in every photo of the library, as Picasa did, on
-this computer alone: nothing is sent anywhere, and nothing is fetched.
+Mosaic looks for faces in every photo of the library, as Picasa did, and
+works out which of them look alike, on this computer alone: nothing is
+sent anywhere, and nothing is fetched.
 
 - The scan starts once the library has been read and goes on behind
   everything else, on a quarter of the processors (four at most), after
@@ -96,12 +122,47 @@ this computer alone: nothing is sent anywhere, and nothing is fetched.
   Photos that come or change later are looked at as they do, and the photo
   you open is looked at first. Tools > Enable Face Detection switches it
   off and on; switched off, what was found before is still shown. A 12
-  megapixel JPEG takes about a fifteenth of a second of one processor.
+  megapixel JPEG without faces takes about a twelfth of a second of one
+  processor, as it did before faces were told apart. One with faces takes
+  most of that again to be read a second time, larger, if they are small
+  in it, and about a thirtieth of a second more for each face.
 - A face found is listed in the People panel and framed on the picture like
-  one of the ini that has no name. "Unnamed", at the end of the people on
-  the left, shows the photos that have such a face; open one to name the
-  people in it. The filter of photos with faces counts them too. The search
-  does not: it is about names.
+  one of the ini that has no name. The filter of photos with faces counts
+  them too. The search does not: it is about names.
+- "Unnamed", at the end of the people on the left, shows the faces nobody
+  has named, as Picasa did: those that look like one person's together,
+  the largest groups first, each group with a field ("Add a name") that
+  names all its faces at once; then the faces that are like no other, each
+  with a field of its own. A double click on a face opens its photo. The
+  two small buttons on a face of a group take it out of the group (it is
+  somebody else's, and stays on its own) and ignore it.
+- A person's page shows, under their photos, the faces that could be
+  theirs ("Is this Maria?"), the likeliest first, each with a button to
+  say that it is and one to say that it is not. Three rows of them are
+  laid out at a time; as they are answered the next ones come up, and
+  "Show More" lays out three rows more. The button that says yes to all
+  at once is about the faces laid out and no other, and says how many
+  they are ("Confirm These 12"); once more were asked for than the three
+  rows, it asks first ("Name 37 faces as Maria?"). "Undo Confirm" beside
+  it takes the last such yes back, until the app is closed: each face is
+  in the ini as it was before, or out of it, and is asked about again.
+  A face is asked about under one person only, the one it is most like.
+  The same question is under the face in the People panel of its photo,
+  and beside the field of its group under "Unnamed".
+- Mosaic never names a face by itself. A name is written when you type it
+  or say yes, and then as any name is: to the ini of the photo's folder.
+  The faces just named are examples at once, and what is asked about the
+  others follows. A no is kept for good, for that face and that person:
+  the face is not asked about for them again, and is not named with its
+  group when the group is given their name. A person renamed, or merged
+  into another, takes what was said of their faces along; for one who is
+  removed it is let go of, and their faces are faces of nobody again, to
+  be grouped and asked about like the others.
+- Tools > Name Tags has Picasa's two sliders: the suggestion threshold
+  (how alike a face must be to a person's to be asked about, 40 at first)
+  and the cluster threshold (how alike unnamed faces must be to be shown
+  together, 50 at first), each from 30 to 80. Moving the second makes the
+  groups again from nothing.
 - Nothing found is written to a folder's ini. A face goes there when it
   gets a name, as Picasa wrote one: the rectangle, relative to the picture
   as the file stores it, and the contact. The rectangle is drawn around
@@ -112,20 +173,36 @@ this computer alone: nothing is sent anywhere, and nothing is fetched.
 - What was found is kept in `faces.bin` in the cache directory, by the
   photo's path, size and time of change: for each photo the rectangle, the
   score and five points (eyes, nose, corners of the mouth) of each face,
-  as the detector gave them.
+  as the detector gave them, and in a record of its own what each face
+  looks like, 128 numbers of a byte each.
   It is only added to while a scan runs, so a crash loses at most the
   photos of the last second, and a damaged file loses only what follows the
-  damage. Deleting it costs another scan and nothing else. What it keeps
+  damage. Deleting it costs another scan and nothing else. A file left by
+  a version that only found faces is completed, without the faces being
+  looked for again. What it keeps
   for photos that are gone is let go of when the folders have been looked
   through, unless their folder cannot be reached (a disk that is not
   plugged in), and not in a run with folders given on the command line.
+- Which unnamed faces are shown together is kept in `groups.bin` beside
+  it, so that the next start shows the same groups without comparing every
+  face again; deleting it costs that comparison. The small pictures of the
+  faces are kept with the thumbnails.
+- What a face looks like is as personal as a fingerprint. It is in
+  `faces.bin`, in the cache directory of this computer, and nowhere else:
+  never in a photo, an ini, an export, or anything else that leaves the
+  machine. Deleting the cache directory deletes all of it.
 - What you ignored is kept in `ignored-faces.txt` in the configuration
   directory, a line for each photo, since it is your doing and cannot be
   found again: it holds whatever becomes of the cache. Nothing is ever
   taken off it but by "Stop ignoring": the line of a photo that was
   deleted stays, and counts again if a photo comes back under that name.
-- A photo renamed or moved from Mosaic keeps what was found in it and what
-  was ignored of that; so does one whose caption or tags are written. A
+  What you said a face is not is in `refused-faces.txt` beside it, for the
+  same reason: a line for each answer, with the face's rectangle, the
+  person's name (none for a face taken out of its group) and the photo's
+  path.
+- A photo renamed or moved from Mosaic keeps what was found in it, what
+  was ignored of that and what was said of its faces; so does one whose
+  caption or tags are written. A
   photo that is saved with its edits, or changed by another program, is
   looked at again.
 
@@ -139,8 +216,55 @@ beside the file and inside the program. It is built into the program
 shown to it shrunk to 640 pixels on its longer side, never enlarged; a find
 counts from a score of 0.65, and from a face 6 of those pixels wide.
 
-To see what it finds in some photos, and how that compares with the faces
-their ini has (nothing is written):
+What tells faces apart is SFace, by Yaoyao Zhong and others ("SFace:
+Sigmoid-Constrained Hypersphere Loss for Robust Face Recognition",
+[zhongyy/SFace](https://github.com/zhongyy/SFace)), converted by Chengrui
+Wang, in the file the [OpenCV model zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface)
+publishes as `face_recognition_sface_2021dec.onnx`, unchanged: under the
+Apache License 2.0, whose text is in `crates/library/models/LICENSE-SFace`
+and inside the program. It is built into the program too (39 MB, fetched
+when it is built: see Building) and run by tract. Each face is turned and
+sized by its five points to the 112 pixels the network wants, as OpenCV's
+`FaceRecognizerSF` does it (for the same pixels, what comes out has a
+cosine of 0.99999 with what OpenCV says), except that a face much larger
+than that is first made smaller by averaging: what is said of one face read
+from a large and from a small picture then agrees better (0.985 against
+0.965).
+A face under 48 pixels wide in the detector's picture has the photo read
+again, at up to 1920 pixels, and one that is still under 36 pixels wide is
+not described: it is found, and can be named, but is never grouped or
+asked about.
+
+How alike two faces are is the cosine of their numbers, and a face is as
+like a group as it is like its faces on average. An unnamed face joins the
+group it is most like, if that is at least the cluster threshold, and two
+groups that are that much alike become one; a group only ever grows, so
+what is on the screen is not shuffled while a scan goes on. A person is
+remembered as a few such groups of their named faces, the looks they had
+over the years, and a group of unnamed faces is as like a person as it is
+like the nearest of those.
+
+The thresholds were chosen on 165 faces of 37 people from Wikimedia
+Commons (public domain or CC0; mostly official portraits of American
+politicians, several of each across up to fifty years). That is little,
+and kinder than a family's photos: adults, facing the camera, in good
+light. On them two photos of one person are 0.59 alike in the middle, and
+under 0.15 for one pair in twenty (decades apart, mostly); two people are
+under 0.30 for 99 pairs in a hundred, and 0.51 at most. At 50 no group
+mixed two people, in any of six orders the faces were told in, and a
+person came out as 1.7 groups on average. With a third of each person's
+faces named and half of the people known to nobody, 95.5% of the questions
+asked at 40 were right, and 86.5% of the faces that could be asked about
+were (7 of 237 faces of strangers were asked about); at 45 every question
+was right, and 82.4% were asked about. Remembering a person as one average
+of all their faces asked about 84.1%, as right as often; as each face on
+its own 88.8%, and was right 91% of the time. Faces made smaller are told
+as well down to 44 pixels; at 20 pixels a fifth fewer are asked about.
+Expect less of children, of faces turned away and of old prints, and move
+the sliders.
+
+To see what the detector finds in some photos, and how that compares with
+the faces their ini has (nothing is written):
 
     cargo run --release -p mosaic-library --example faces -- /path/to/photos
 
@@ -255,10 +379,26 @@ integers where Picasa used integers. What differs, knowingly:
   given or changed here is kept in Mosaic's own list, which wins over
   Picasa's where both know a contact, and Picasa's own list still has the
   old name.
-- Faces are found, but not recognised: no person is suggested for a face,
-  and faces that look alike are not put together. "Unnamed" therefore shows
-  whole photos, in the order of the library, where Picasa showed the faces
-  themselves, grouped by likeness.
+- What tells faces apart is not Picasa's, so neither are the groups nor
+  the suggestions: faces Picasa put together may be apart here, and the
+  other way round. The two thresholds have Picasa's names and not its
+  scale: they are the cosine described under Faces, times a hundred.
+- A face is asked about under one person at a time, the likeliest; Picasa
+  could show it under several. Faces confirmed, one by one or at once, are
+  the person's like any other and are not marked among their photos: what
+  the last "Confirm These" named can be taken back, not looked up.
+- A group is named whole, or a face is taken out of it first; Picasa also
+  let a group be opened and some of its faces picked. The number beside
+  "Unnamed" in the list is of faces, where every other entry there counts
+  photos.
+- A no is for one face and one person. Picasa kept its own in its
+  database; here they are in a text file, and Picasa knows nothing of
+  them.
+- A face of the ini is only compared with others once the same face has
+  been found by looking at the photo, since what it looks like is worked
+  out from the eyes, the nose and the mouth the detector marks: a face
+  Picasa has that the detector does not find (a profile, a very small
+  one) keeps its name and is no example for the others.
 - The detector is not Picasa's, and neither are its rectangles: it frames
   a face from the eyebrows to the chin, where Picasa framed the head. A
   found face is therefore shown, and written when it is named, in a

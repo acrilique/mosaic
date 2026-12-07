@@ -6,6 +6,8 @@ use std::time::SystemTime;
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, NaiveDateTime};
 use mosaic_library::detect::Scanned;
 use mosaic_library::faces::same_face;
+use mosaic_library::likeness::{FaceId, Group, Known as KnownFace, Snapshot};
+use mosaic_library::recognise::{Embedding, Looked};
 use mosaic_library::scan::{Known, Stamp};
 use mosaic_library::{Edits, FaceCache, Folder, Metadata, Photo};
 use picasa_format::folder::UNKNOWN_CONTACT;
@@ -148,6 +150,18 @@ pub struct FaceInfo {
     /// Whether the ini has it. One that was only found by looking at the
     /// photo is not written there until it has a name.
     pub in_ini: bool,
+    /// What it looks like, if it was found by looking at the photo and
+    /// is large enough to say: a face of the ini has what the face found
+    /// in its place has.
+    pub embedding: Option<Embedding>,
+}
+
+impl FaceInfo {
+    /// Whether it is the same to look at in a list: the same place and
+    /// the same name.
+    fn shown_as(&self, other: &FaceInfo) -> bool {
+        (&self.face, &self.name, self.in_ini) == (&other.face, &other.name, other.in_ini)
+    }
 }
 
 /// A part of a photo the user said is no face, or none to be named.
@@ -161,12 +175,48 @@ pub struct Ignored {
     pub from_ini: bool,
 }
 
+/// What the user said a face nobody named is not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// Relative to the photo as the file stores it, like the ini's.
+    pub rect: Rect64,
+    /// The person it is not; `None` for a face that is not one of those
+    /// it was shown with, and stays on its own.
+    pub person: Option<String>,
+}
+
 /// What is known of faces apart from the ini files: what looking at the
 /// photos found, and what of that is to be left out.
 #[derive(Debug, Default)]
 pub struct Found {
     pub cache: FaceCache,
     pub ignored: HashMap<PathBuf, Vec<Ignored>>,
+    pub refused: HashMap<PathBuf, Vec<Refusal>>,
+}
+
+/// A face among those shown together, or asked about.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShownFace {
+    pub photo: PhotoId,
+    pub rect: Rect64,
+}
+
+/// Tells a group of unnamed faces from the others for as long as it is
+/// there, whatever joins it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum GroupKey {
+    /// Faces that look alike, by the number [`Snapshot`] has for them.
+    Alike(u64),
+    /// A face that is not compared: too small to say what it looks
+    /// like, or not looked at yet.
+    Alone(FaceId),
+}
+
+/// Unnamed faces shown together, to be named at once.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaceGroup {
+    pub key: GroupKey,
+    pub faces: Vec<ShownFace>,
 }
 
 /// Per-photo facts pulled out of the folder's ini and the photo itself
@@ -196,6 +246,11 @@ pub struct PhotoInfo {
     haystack: String,
 }
 
+/// Rows of faces asked about for a person that are laid out before more
+/// are asked for: about what a window shows at once, so that saying yes
+/// to all of them is saying yes to faces that were seen.
+const ASKED_ROWS: usize = 3;
+
 /// A folder whose ini could not be written, and why.
 pub type FolderError = (PathBuf, io::Error);
 
@@ -218,6 +273,27 @@ pub struct Library {
     /// the app's own list.
     people: Vec<String>,
     found: Found,
+    /// Which faces look alike, as last worked out. It is always a little
+    /// behind: what is shown of it is checked against the faces there are.
+    likeness: Snapshot,
+    /// The unnamed faces of the photos shown, alike ones together: the
+    /// groups of several first, the largest first, then the faces on
+    /// their own.
+    pub face_groups: Vec<FaceGroup>,
+    /// For each person, the faces that could be theirs.
+    suggested: HashMap<String, Vec<ShownFace>>,
+    /// For each person, how many times more of those faces were asked
+    /// for than are laid out at first.
+    asked_more: HashMap<String, usize>,
+    /// How many are laid out at first, if not [`ASKED_ROWS`] rows.
+    asked_page: Option<usize>,
+    /// The person whose page offers to take back what was last
+    /// confirmed for them at once, even with nothing left to ask.
+    undoable: Option<String>,
+    /// The folders whose faces are not as they were at the last
+    /// [`Library::take_faces`], or all of them.
+    faces_changed: HashSet<PathBuf>,
+    all_faces_changed: bool,
     infos: Vec<Vec<PhotoInfo>>,
     filter: Filter,
     view: View,
@@ -240,12 +316,46 @@ pub enum Row {
         start: usize,
         end: usize,
     },
+    /// Above the faces of a group of several of [`Library::face_groups`]:
+    /// where the group is named.
+    Group {
+        collection: usize,
+        group: usize,
+    },
+    /// Some faces of that group.
+    Faces {
+        collection: usize,
+        group: usize,
+        start: usize,
+        end: usize,
+    },
+    /// Faces on their own, each a group of one: these of
+    /// [`Library::face_groups`].
+    Loners {
+        collection: usize,
+        start: usize,
+        end: usize,
+    },
+    /// Above the faces that could be a person's.
+    Asked(usize),
+    /// Some of [`Library::asked_shown`] for the person of the collection.
+    Suggestions {
+        collection: usize,
+        start: usize,
+        end: usize,
+    },
 }
 
 impl Row {
     pub fn collection(self) -> usize {
         match self {
-            Row::Header(collection) | Row::Thumbs { collection, .. } => collection,
+            Row::Header(collection)
+            | Row::Asked(collection)
+            | Row::Thumbs { collection, .. }
+            | Row::Group { collection, .. }
+            | Row::Faces { collection, .. }
+            | Row::Loners { collection, .. }
+            | Row::Suggestions { collection, .. } => collection,
         }
     }
 }
@@ -457,6 +567,13 @@ impl Library {
             .iter()
             .map(|f| folder_infos(f, &self.names, &self.found))
             .collect();
+        self.all_faces_changed = true;
+    }
+
+    /// Reads again what is known of the photos of one folder.
+    fn read_folder(&mut self, index: usize) {
+        self.infos[index] = folder_infos(&self.folders[index], &self.names, &self.found);
+        self.faces_changed.insert(self.folders[index].path.clone());
     }
 
     fn index_paths(&mut self) {
@@ -472,6 +589,7 @@ impl Library {
     /// that one out. Every [`PhotoId`] handed out before is void after.
     pub fn apply(&mut self, changes: Vec<(PathBuf, Option<Folder>)>) {
         for (path, folder) in changes {
+            self.faces_changed.insert(path.clone());
             let at = self.folders.binary_search_by(|f| f.path.cmp(&path));
             match (at, folder) {
                 (Ok(index), Some(folder)) => {
@@ -742,6 +860,7 @@ impl Library {
         };
         let photo = &mut self.folders[id.folder].photos[id.photo];
         let found = self.found.cache.get(photo).cloned();
+        let looks = self.found.cache.embeddings(photo).map(<[_]>::to_vec);
         if let Ok(file) = std::fs::metadata(&photo.path) {
             photo.modified = file.modified().unwrap_or(SystemTime::UNIX_EPOCH);
             photo.size = file.len();
@@ -749,12 +868,20 @@ impl Library {
         photo.embedded = Some(embedded);
         // The picture is the one it was: only what the file says of
         // itself was written, so it need not be looked at again.
-        if let Some(found) = found {
-            self.found
-                .cache
-                .insert(photo.path.clone(), stamp(photo), found);
+        if let Some(scanned) = found {
+            let (path, stamp) = (photo.path.clone(), stamp(photo));
+            match looks {
+                Some(embeddings) => {
+                    let looked = Looked {
+                        scanned,
+                        embeddings,
+                    };
+                    self.found.cache.insert_looked(&path, stamp, looked);
+                }
+                None => self.found.cache.insert(path, stamp, scanned),
+            }
         }
-        self.infos[id.folder] = folder_infos(&self.folders[id.folder], &self.names, &self.found);
+        self.read_folder(id.folder);
         let folder = self.folders[id.folder].path.clone();
         self.note_written(&folder);
         self.rebuild();
@@ -777,7 +904,7 @@ impl Library {
         if self.resolve_names() {
             self.read_infos();
         } else {
-            self.infos[index] = folder_infos(&self.folders[index], &self.names, &self.found);
+            self.read_folder(index);
         }
         Ok(())
     }
@@ -798,8 +925,8 @@ impl Library {
             folder.meta.clone_from(meta);
             folder.ini = meta_stamp(folder);
         }
-        self.infos[index] = folder_infos(folder, &self.names, &self.found);
         let path = folder.path.clone();
+        self.read_folder(index);
         self.note_written(&path);
         self.rebuild();
         loaded.map(|_| ())
@@ -844,49 +971,199 @@ impl Library {
 
     /// Takes the list of what is to be left out of what was found.
     pub fn set_ignored(&mut self, ignored: HashMap<PathBuf, Vec<Ignored>>) {
-        self.found.ignored = ignored;
-        self.read_infos();
+        let old = std::mem::replace(&mut self.found.ignored, ignored);
+        let differing = old.keys().chain(self.found.ignored.keys());
+        let folders: HashSet<usize> = differing
+            .filter(|path| old.get(*path) != self.found.ignored.get(*path))
+            .filter_map(|path| self.folder_index(path.parent()?))
+            .collect();
+        for index in folders {
+            self.read_folder(index);
+        }
         self.rebuild();
     }
 
-    /// The photos nobody has looked for faces in, as they are now.
-    pub fn unscanned(&self) -> Vec<(PathBuf, Stamp)> {
+    /// Takes the list of what the user said faces are not.
+    pub fn set_refused(&mut self, refused: HashMap<PathBuf, Vec<Refusal>>) {
+        let old = std::mem::replace(&mut self.found.refused, refused);
+        let differing = old.keys().chain(self.found.refused.keys());
+        let folders: Vec<PathBuf> = differing
+            .filter(|path| old.get(*path) != self.found.refused.get(*path))
+            .filter_map(|path| Some(path.parent()?.to_owned()))
+            .collect();
+        self.faces_changed.extend(folders);
+        self.rebuild();
+    }
+
+    /// What was refused for a face.
+    fn refusals(&self, path: &Path, rect: Rect64) -> impl Iterator<Item = &Refusal> {
+        let refused = self.found.refused.get(path).into_iter().flatten();
+        refused.filter(move |refusal| same_face(refusal.rect, rect))
+    }
+
+    /// Whether somebody said that a face is not this person's.
+    pub fn is_refused(&self, id: PhotoId, rect: Rect64, person: &str) -> bool {
+        self.refusals(&self.photo(id).path, rect)
+            .any(|refusal| refusal.person.as_deref() == Some(person))
+    }
+
+    /// The photos still to be looked at for faces, as they are now, each
+    /// with the faces found in it before if only what they look like is
+    /// missing.
+    pub fn unscanned(&self) -> Vec<(PathBuf, Stamp, Option<Scanned>)> {
         let photos = self.folders.iter().flat_map(|f| &f.photos);
         photos
-            .filter(|p| self.found.cache.get(p).is_none())
-            .map(|p| (p.path.clone(), stamp(p)))
+            .filter(|p| self.found.cache.embeddings(p).is_none())
+            .map(|p| (p.path.clone(), stamp(p), self.found.cache.get(p).cloned()))
             .collect()
     }
 
     /// Takes in what was found in the photos, unless a photo has changed
     /// since. Says whether any photo shows other faces for it: most do
     /// not, and then nothing that is drawn has changed.
-    pub fn set_found(&mut self, scanned: Vec<(PathBuf, Stamp, Scanned)>) -> bool {
+    pub fn set_found(&mut self, looked: Vec<(PathBuf, Stamp, Looked)>) -> bool {
         let mut touched = HashSet::new();
-        for (path, looked_at, scanned) in scanned {
+        for (path, looked_at, looked) in looked {
             if let Some(id) = self.id_of(&path)
                 && stamp(self.photo(id)) == looked_at
             {
                 // An empty answer says as much of the faces as none.
-                if !scanned.faces.is_empty() {
+                if !looked.scanned.faces.is_empty() {
                     touched.insert(id.folder);
                 }
-                self.found.cache.insert(path, looked_at, scanned);
+                self.found.cache.insert_looked(&path, looked_at, looked);
             }
         }
         let mut changed = false;
         for index in touched {
-            let infos = folder_infos(&self.folders[index], &self.names, &self.found);
-            let faces = |infos: &[PhotoInfo]| -> Vec<Vec<FaceInfo>> {
-                infos.iter().map(|info| info.faces.clone()).collect()
-            };
-            changed |= faces(&infos) != faces(&self.infos[index]);
-            self.infos[index] = infos;
+            let before = std::mem::take(&mut self.infos[index]);
+            self.read_folder(index);
+            let photos = before.iter().zip(&self.infos[index]);
+            changed |= photos.into_iter().any(|(before, now)| {
+                before.faces.len() != now.faces.len()
+                    || !before
+                        .faces
+                        .iter()
+                        .zip(&now.faces)
+                        .all(|(a, b)| a.shown_as(b))
+            });
         }
         if changed {
             self.rebuild();
         }
         changed
+    }
+
+    /// The faces that can be compared, for each folder in which they are
+    /// not as they were the last time this was asked; and whether those
+    /// are all the folders there are.
+    pub fn take_faces(&mut self) -> (Vec<(PathBuf, Vec<KnownFace>)>, bool) {
+        let all = std::mem::take(&mut self.all_faces_changed);
+        let changed = std::mem::take(&mut self.faces_changed);
+        let mut folders: Vec<PathBuf> = if all {
+            self.folders.iter().map(|f| f.path.clone()).collect()
+        } else {
+            changed.into_iter().collect()
+        };
+        // Which faces are put together depends a little on the order
+        // they are told in: always the same one.
+        folders.sort();
+        let faces = folders
+            .into_iter()
+            .map(|path| {
+                let known = self.folder_index(&path).map_or_default(|index| {
+                    let photos = self.folders[index].photos.iter().zip(&self.infos[index]);
+                    photos
+                        .flat_map(|(photo, info)| {
+                            info.faces.iter().filter_map(|face| {
+                                let refused: Vec<&Refusal> =
+                                    self.refusals(&photo.path, face.face.rect).collect();
+                                Some(KnownFace {
+                                    id: FaceId {
+                                        photo: photo.path.clone(),
+                                        rect: face.face.rect,
+                                    },
+                                    embedding: face.embedding?,
+                                    name: face.name.clone(),
+                                    rejected: refused
+                                        .iter()
+                                        .filter_map(|refusal| refusal.person.clone())
+                                        .collect(),
+                                    apart: refused.iter().any(|refusal| refusal.person.is_none()),
+                                })
+                            })
+                        })
+                        .collect()
+                });
+                (path, known)
+            })
+            .collect();
+        (faces, all)
+    }
+
+    /// Takes which faces look alike, as it was just worked out.
+    pub fn set_likeness(&mut self, likeness: Snapshot) {
+        self.likeness = likeness;
+        self.rebuild();
+    }
+
+    /// The groups of unnamed faces as last worked out, to be kept for
+    /// the next run.
+    pub fn alike_groups(&self) -> Vec<Group> {
+        self.likeness.groups.clone()
+    }
+
+    /// The faces that could be a person's, the likeliest first.
+    pub fn suggested(&self, person: &str) -> &[ShownFace] {
+        self.suggested.get(person).map_or(&[], Vec::as_slice)
+    }
+
+    /// How many of those faces are laid out at a time, with `columns` of
+    /// them to a row.
+    pub fn asked_page(&self, columns: usize) -> usize {
+        self.asked_page.unwrap_or(ASKED_ROWS * columns.max(1))
+    }
+
+    /// Those of the faces that could be a person's that are laid out on
+    /// their page: what can be said yes to at once is what was shown.
+    pub fn asked_shown(&self, person: &str, columns: usize) -> &[ShownFace] {
+        let all = self.suggested(person);
+        let pages = 1 + self.asked_more.get(person).copied().unwrap_or(0);
+        &all[..all.len().min(self.asked_page(columns) * pages)]
+    }
+
+    /// Lays out as many more of the faces that could be a person's.
+    pub fn show_more_asked(&mut self, person: &str) {
+        *self.asked_more.entry(person.to_owned()).or_default() += 1;
+    }
+
+    pub fn set_undoable(&mut self, person: Option<String>) {
+        self.undoable = person;
+    }
+
+    pub fn undoable(&self) -> Option<&str> {
+        self.undoable.as_deref()
+    }
+
+    #[cfg(test)]
+    pub fn set_asked_page(&mut self, faces: usize) {
+        self.asked_page = Some(faces);
+    }
+
+    /// The people a face nobody named could be, the likeliest first.
+    pub fn candidates(&self, id: PhotoId, rect: Rect64) -> Vec<String> {
+        let face = FaceId {
+            photo: self.photo(id).path.clone(),
+            rect,
+        };
+        self.likeness
+            .candidates(&face)
+            .map(|(name, _)| name)
+            // What was worked out may be older than the people there are.
+            .filter(|name| self.people.iter().any(|known| known == name))
+            .filter(|name| !self.is_refused(id, rect, name))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Lets go of what was found in photos that are no longer in the
@@ -962,6 +1239,81 @@ impl Library {
                 (!c.photos.is_empty() || empty_album).then_some(c)
             })
             .collect();
+        self.group_faces();
+    }
+
+    /// Works out which unnamed faces are shown together and which are
+    /// asked about for each person, from what was last worked out of
+    /// their likeness and the faces there are now: a face that got a
+    /// name since, or went, is left out at once, and one that came is on
+    /// its own until it has been compared.
+    fn group_faces(&mut self) {
+        let unnamed = self.position(&Key::Unnamed);
+        let shown: HashSet<PhotoId> = unnamed.map_or_default(|at| {
+            let photos = self.collections[at].photos.iter();
+            photos.copied().collect()
+        });
+        let visible = |face: &FaceId| -> Option<ShownFace> {
+            let photo = self.id_of(&face.photo)?;
+            let faces = self.info(photo).faces.iter();
+            let rect = face.rect;
+            (shown.contains(&photo)
+                && faces
+                    .into_iter()
+                    .any(|f| f.name.is_none() && f.face.rect == rect))
+            .then_some(ShownFace { photo, rect })
+        };
+        let mut groups = Vec::new();
+        let mut grouped: HashSet<(PhotoId, [u16; 4])> = HashSet::new();
+        let edges = |rect: Rect64| [rect.left, rect.top, rect.right, rect.bottom];
+        for group in &self.likeness.groups {
+            let faces: Vec<ShownFace> = group
+                .faces
+                .iter()
+                .filter_map(|face| visible(face))
+                .collect();
+            grouped.extend(faces.iter().map(|face| (face.photo, edges(face.rect))));
+            if !faces.is_empty() {
+                groups.push(FaceGroup {
+                    key: GroupKey::Alike(group.id),
+                    faces,
+                });
+            }
+        }
+        for &photo in unnamed.map_or_default(|at| self.collections[at].photos.as_slice()) {
+            for face in self.info(photo).faces.iter().filter(|f| f.name.is_none()) {
+                if !grouped.contains(&(photo, edges(face.face.rect))) {
+                    let rect = face.face.rect;
+                    groups.push(FaceGroup {
+                        key: GroupKey::Alone(FaceId {
+                            photo: self.photo(photo).path.clone(),
+                            rect,
+                        }),
+                        faces: vec![ShownFace { photo, rect }],
+                    });
+                }
+            }
+        }
+        // Those that were first before are first still, of two as large.
+        groups.sort_by_key(|group| std::cmp::Reverse(group.faces.len()));
+        let mut suggested = HashMap::new();
+        for name in self.likeness.people() {
+            if !self.people.iter().any(|known| known == name) {
+                continue;
+            }
+            let faces: Vec<ShownFace> = self
+                .likeness
+                .suggested(name)
+                .iter()
+                .filter_map(|(face, _)| visible(face))
+                .filter(|face| !self.is_refused(face.photo, face.rect, name))
+                .collect();
+            if !faces.is_empty() {
+                suggested.insert(name.to_owned(), faces);
+            }
+        }
+        self.face_groups = groups;
+        self.suggested = suggested;
     }
 
     fn albums_and_people(&self) -> Vec<Collection> {
@@ -1234,17 +1586,49 @@ impl Library {
     pub fn lightbox_rows(&self, columns: usize) -> Vec<Row> {
         let columns = columns.max(1);
         let mut rows = Vec::new();
+        // A row of so many, cut into rows of `columns`.
+        let cut = |count: usize, from: usize| {
+            (from..count)
+                .step_by(columns)
+                .map(move |start| (start, (start + columns).min(count)))
+        };
         for (collection, c) in self.collections.iter().enumerate() {
             rows.push(Row::Header(collection));
-            let mut start = 0;
-            while start < c.photos.len() {
-                let end = (start + columns).min(c.photos.len());
-                rows.push(Row::Thumbs {
+            // Picasa shows the faces nobody named, not their photos.
+            if c.key == Key::Unnamed {
+                let groups = &self.face_groups;
+                let several = groups.partition_point(|group| group.faces.len() > 1);
+                for (group, faces) in groups[..several].iter().enumerate() {
+                    rows.push(Row::Group { collection, group });
+                    rows.extend(cut(faces.faces.len(), 0).map(|(start, end)| Row::Faces {
+                        collection,
+                        group,
+                        start,
+                        end,
+                    }));
+                }
+                rows.extend(cut(groups.len(), several).map(|(start, end)| Row::Loners {
                     collection,
                     start,
                     end,
-                });
-                start = end;
+                }));
+                continue;
+            }
+            rows.extend(cut(c.photos.len(), 0).map(|(start, end)| Row::Thumbs {
+                collection,
+                start,
+                end,
+            }));
+            if let Key::Person(name) = &c.key {
+                let asked = self.asked_shown(name, columns).len();
+                if asked > 0 || self.undoable.as_deref() == Some(name) {
+                    rows.push(Row::Asked(collection));
+                    rows.extend(cut(asked, 0).map(|(start, end)| Row::Suggestions {
+                        collection,
+                        start,
+                        end,
+                    }));
+                }
             }
         }
         rows
@@ -1340,6 +1724,7 @@ fn read_record(
             name: name.cloned(),
             face,
             in_ini: true,
+            embedding: None,
         });
     }
     info.starred = image.starred();
@@ -1368,22 +1753,37 @@ fn add_found(info: &mut PhotoInfo, photo: &Photo, found: &Found) {
     info.faces
         .retain(|f| f.name.is_some() || !ignored(f.face.rect));
     if let Some(scanned) = found.cache.get(photo) {
-        let mut rects: Vec<Rect64> = scanned
+        let looks = found.cache.embeddings(photo).unwrap_or_default();
+        let looks = looks.iter().copied().chain(std::iter::repeat(None));
+        let mut seen: Vec<(Rect64, Option<Embedding>)> = scanned
             .faces
             .iter()
             .map(|face| face.stored_rect(scanned.orientation))
-            .filter(|&rect| !ignored(rect) && !in_ini.iter().any(|&known| same_face(known, rect)))
+            .zip(looks)
             .collect();
+        // A face of the ini has no points to be turned straight by: it
+        // looks like the face found where it is, if one was.
+        for face in &mut info.faces {
+            let found = seen
+                .iter()
+                .find(|(rect, _)| same_face(*rect, face.face.rect));
+            face.embedding = found.and_then(|(_, looks)| *looks);
+        }
+        seen.retain(|&(rect, _)| {
+            !ignored(rect) && !in_ini.iter().any(|&known| same_face(known, rect))
+        });
         // In a fixed order, whatever the detector was surest of.
-        rects.sort_by_key(|rect| (rect.left, rect.top));
-        info.faces.extend(rects.into_iter().map(|rect| FaceInfo {
-            face: Face {
-                rect,
-                contact_id: UNKNOWN_CONTACT.to_owned(),
-            },
-            name: None,
-            in_ini: false,
-        }));
+        seen.sort_by_key(|(rect, _)| (rect.left, rect.top));
+        info.faces
+            .extend(seen.into_iter().map(|(rect, embedding)| FaceInfo {
+                face: Face {
+                    rect,
+                    contact_id: UNKNOWN_CONTACT.to_owned(),
+                },
+                name: None,
+                in_ini: false,
+                embedding,
+            }));
     }
     info.has_faces = !info.faces.is_empty();
 }
@@ -1643,6 +2043,16 @@ pub(crate) mod tests {
             count(Kind::Album),
             count(Kind::Person),
         );
+        let (named, unnamed) = face_counts(&library);
+        let start = std::time::Instant::now();
+        let (told, all) = library.take_faces();
+        let comparable: usize = told.iter().map(|(_, faces)| faces.len()).sum();
+        eprintln!(
+            "{named} faces with a name and {unnamed} without; {comparable} of them to compare, \
+             listed for {} folders (all: {all}) in {:.2?}",
+            told.len(),
+            start.elapsed()
+        );
         let start = std::time::Instant::now();
         library.set_filter(Filter {
             query: "a".into(),
@@ -1652,6 +2062,179 @@ pub(crate) mod tests {
         let rows = library.lightbox_rows(6).len();
         let sidebar = library.sidebar_rows([false; 3], &HashSet::new()).len();
         eprintln!("{rows} thumbnail rows, {sidebar} list rows");
+    }
+
+    /// The directories under one that have an ini.
+    fn ini_dirs(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let names = picasa_format::folder::INI_NAMES;
+        if names.iter().any(|name| dir.join(name).is_file()) {
+            out.push(dir.to_owned());
+        }
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                ini_dirs(&entry.path(), out);
+            }
+        }
+    }
+
+    /// A folder for the ini of a directory, as if each photo the ini
+    /// speaks of were there.
+    fn folder_of_ini(dir: &Path) -> Option<Folder> {
+        let meta = FolderMeta::load(dir).ok()??;
+        let mut photos: Vec<Photo> = meta
+            .images()
+            .map(|image| Photo {
+                path: dir.join(image.file_name()),
+                file_name: image.file_name().to_owned(),
+                modified: SystemTime::UNIX_EPOCH,
+                size: 0,
+                original: None,
+                embedded: Some(Metadata::default()),
+            })
+            .collect();
+        photos.sort_by(|a, b| mosaic_library::scan::compare_names(&a.file_name, &b.file_name));
+        Some(Folder {
+            path: dir.to_owned(),
+            meta: Some(meta),
+            ini: None,
+            photos,
+        })
+    }
+
+    type Looks = [f32; mosaic_library::recognise::SIZE];
+
+    /// A cache in which every face of the library was found where the
+    /// ini has it, with looks made up so that the faces of one person
+    /// are about 0.6 alike and those of two not at all.
+    fn made_up_looks(library: &Library) -> FaceCache {
+        use mosaic_library::detect::Detection;
+
+        let mut seed = 1u64;
+        let mut noise = move || {
+            let mut numbers = [0f32; mosaic_library::recognise::SIZE];
+            for number in &mut numbers {
+                seed = seed
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                // Twelve of them added up are near enough to a bell.
+                let sum: u16 = (0..12u32).map(|n| ((seed >> (n * 5)) & 31) as u16).sum();
+                *number = f32::from(sum) - 186.0;
+            }
+            let length = numbers.iter().map(|n| n * n).sum::<f32>().sqrt();
+            numbers.map(|n| n / length)
+        };
+        let mut people: HashMap<String, Looks> = HashMap::new();
+        let mut cache = FaceCache::default();
+        for (folder, infos) in library.folders.iter().zip(&library.infos) {
+            for (photo, info) in folder.photos.iter().zip(infos) {
+                let mut found = Vec::new();
+                let mut embeddings = Vec::new();
+                for face in &info.faces {
+                    let (left, top, right, bottom) = face.face.rect.to_fractions();
+                    found.push(Detection {
+                        rect: [left, top, right, bottom],
+                        landmarks: [[0.0; 2]; 5],
+                        score: 1.0,
+                    });
+                    let mut raw = noise();
+                    if let Some(name) = &face.name {
+                        let person = *people.entry(name.clone()).or_insert_with(&mut noise);
+                        for (own, person) in raw.iter_mut().zip(person) {
+                            *own = person * 0.775 + *own * 0.632;
+                        }
+                    }
+                    embeddings.push(Some(Embedding::from_raw(&raw)));
+                }
+                if !found.is_empty() {
+                    let looked = Looked {
+                        scanned: Scanned {
+                            orientation: 1,
+                            faces: found,
+                        },
+                        embeddings,
+                    };
+                    cache.insert_looked(&photo.path, stamp(photo), looked);
+                }
+            }
+        }
+        cache
+    }
+
+    /// How many faces have a name, and how many have none.
+    fn face_counts(library: &Library) -> (usize, usize) {
+        let faces = library.infos.iter().flatten().flat_map(|info| &info.faces);
+        faces.fold((0, 0), |(named, unnamed), face| {
+            (
+                named + usize::from(face.name.is_some()),
+                unnamed + usize::from(face.name.is_none()),
+            )
+        })
+    }
+
+    /// Reads every ini of a real tree and reports how long the people
+    /// and the faces to compare take: first with no face described, then
+    /// with made-up looks for all of them. Needs `MOSAIC_SAMPLES_TREE`;
+    /// says numbers only.
+    #[test]
+    fn real_inis_make_people_and_examples() {
+        let Some(tree) = std::env::var_os("MOSAIC_SAMPLES_TREE").map(PathBuf::from) else {
+            return;
+        };
+        let mut dirs = Vec::new();
+        ini_dirs(&tree, &mut dirs);
+        let start = std::time::Instant::now();
+        let folders: Vec<Folder> = dirs.iter().filter_map(|dir| folder_of_ini(dir)).collect();
+        let read = start.elapsed();
+        let start = std::time::Instant::now();
+        let mut library = Library::new(folders, central_names(&find_picasa_dirs()));
+        let built = start.elapsed();
+        let (named, unnamed) = face_counts(&library);
+        eprintln!(
+            "{} ini files read in {read:.2?}; {} photos, {} people, {named} faces with a name \
+             and {unnamed} without: library built in {built:.2?}",
+            library.folders.len(),
+            library.photo_count(),
+            library.people().len()
+        );
+        let start = std::time::Instant::now();
+        let (told, _) = library.take_faces();
+        let comparable: usize = told.iter().map(|(_, faces)| faces.len()).sum();
+        eprintln!(
+            "no face described: {comparable} to compare, found out in {:.2?}",
+            start.elapsed()
+        );
+
+        let cache = made_up_looks(&library);
+        let start = std::time::Instant::now();
+        library.set_face_cache(cache);
+        let joined = start.elapsed();
+        let start = std::time::Instant::now();
+        let (told, _) = library.take_faces();
+        let listed = start.elapsed();
+        let comparable: usize = told.iter().map(|(_, faces)| faces.len()).sum();
+        assert_eq!(face_counts(&library), (named, unnamed), "no face twice");
+        let start = std::time::Instant::now();
+        let mut engine = mosaic_library::likeness::Likeness::default();
+        for (folder, faces) in told {
+            engine.set_folder(&folder, faces);
+        }
+        let taken_in = start.elapsed();
+        let start = std::time::Instant::now();
+        let snapshot = engine.snapshot();
+        let asked: usize = snapshot.people().map(|p| snapshot.suggested(p).len()).sum();
+        eprintln!(
+            "every face described: joined to the faces of the ini in {joined:.2?}; {comparable} \
+             to compare, listed in {listed:.2?}, taken in in {taken_in:.2?}; {} groups of \
+             unnamed faces and {asked} faces asked about worked out in {:.2?}",
+            snapshot.groups.len(),
+            start.elapsed()
+        );
+        let start = std::time::Instant::now();
+        library.set_likeness(snapshot);
+        eprintln!("shown in {:.2?}", start.elapsed());
     }
 
     fn folder_titles(library: &Library) -> Vec<&str> {

@@ -278,7 +278,7 @@ impl MosaicApp {
         if show {
             self.anchor = Some(Anchor {
                 key: Key::Album(album.token.clone()),
-                photo: None,
+                spot: Spot::Header,
                 offset: 0.,
             });
         }
@@ -574,6 +574,10 @@ impl MosaicApp {
                     view.error = Some(t!("error.remember_ignored", error = e).into_owned());
                 }
                 view.library.set_ignored(view.ignored.all());
+                if let Err(e) = view.refused.moved(&outcome.moved) {
+                    view.error = Some(t!("error.remember_refused", error = e).into_owned());
+                }
+                view.library.set_refused(view.refused.all());
                 view.moved = outcome.moved.into_iter().collect();
                 view.viewer_fallback.clone_from(&neighbour);
                 for dir in &dirs {

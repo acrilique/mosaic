@@ -7,15 +7,22 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{ImageError, ImageResult};
+use image::{DynamicImage, ImageError, ImageResult, imageops};
+use picasa_format::Rect64;
 
 use crate::render::{self, Edits};
 use crate::scan::Photo;
+use crate::{detect, faces};
 
 /// Bumped whenever rendering changes in a way that should discard old thumbnails.
 const CACHE_VERSION: u32 = 2;
 const JPEG_QUALITY: u8 = 85;
 const WORKING_FACTOR: u32 = 4;
+/// The side of the small picture of a face, in pixels.
+pub const FACE_PIXELS: u32 = 160;
+/// How much of the picture around a head its small picture takes in, as
+/// a part of the head's own size.
+const FACE_MARGIN: f32 = 0.1;
 
 #[derive(Debug, Clone)]
 pub struct ThumbCache {
@@ -65,6 +72,10 @@ impl ThumbCache {
         let img = working.render(edits);
         let thumb = img.thumbnail(self.size, self.size).into_rgb8();
 
+        self.keep(path, &thumb)
+    }
+
+    fn keep(&self, path: PathBuf, thumb: &image::RgbImage) -> ImageResult<PathBuf> {
         let parent = path.parent().unwrap_or(&self.dir);
         std::fs::create_dir_all(parent).map_err(ImageError::IoError)?;
         // Write under a unique name and rename, so readers never see a partial file.
@@ -73,13 +84,93 @@ impl ThumbCache {
             std::process::id(),
             std::thread::current().id()
         ));
-        let result = write_jpeg(&tmp, &thumb)
+        let result = write_jpeg(&tmp, thumb)
             .and_then(|()| std::fs::rename(&tmp, &path).map_err(ImageError::IoError));
         if result.is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
         result.map(|()| path)
     }
+
+    /// Where the small picture of a face of a photo is kept: `rect` as
+    /// the ini has it, `quarter_turns` what the ini says the photo was
+    /// turned by, so that the face is upright as the photo is shown.
+    #[must_use]
+    pub fn face_path_for(&self, photo: &Photo, rect: Rect64, quarter_turns: u8) -> PathBuf {
+        let mtime = photo
+            .modified
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let key = format!(
+            "face\0{CACHE_VERSION}\0{}\0{}\0{mtime}\0{}\0{}",
+            photo.path.display(),
+            photo.size,
+            rect.to_hex(),
+            quarter_turns % 4,
+        );
+        let hash = fnv1a(key.as_bytes());
+        self.dir
+            .join(format!("{:02x}", hash >> 56))
+            .join(format!("{hash:016x}.jpg"))
+    }
+
+    /// The small picture of a face, made if it is not there. The photo's
+    /// edits, a turn apart, are not in it: it is to know the face by.
+    /// Safe to call from several threads at once.
+    pub fn face(&self, photo: &Photo, rect: Rect64, quarter_turns: u8) -> ImageResult<PathBuf> {
+        let path = self.face_path_for(photo, rect, quarter_turns);
+        if path.exists() {
+            return Ok(path);
+        }
+        let bytes = std::fs::read(&photo.path).map_err(ImageError::IoError)?;
+        // Read no larger than gives the face its pixels: a face is a
+        // small part of a photo of many megapixels.
+        let (left, top, right, bottom) = rect.to_fractions();
+        let part = (right - left).min(bottom - top).max(0.01);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss,
+            reason = "a side in pixels, at most a hundred times the small picture's"
+        )]
+        let side = (FACE_PIXELS as f32 / part).ceil() as u32;
+        let (picture, orientation) = detect::load_at_least(&bytes, side)?;
+        let face = cut_face(&picture, faces::upright(orientation, rect));
+        let face = DynamicImage::ImageRgb8(face);
+        let face = match quarter_turns % 4 {
+            1 => face.rotate90(),
+            2 => face.rotate180(),
+            3 => face.rotate270(),
+            _ => face,
+        };
+        self.keep(path, &face.into_rgb8())
+    }
+}
+
+/// A square around a part of a picture, given as left, top, right and
+/// bottom in fractions of it, as large as the part's longer side and a
+/// margin, or as the picture lets it be.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "positions in a picture, clamped to it"
+)]
+fn cut_face(picture: &image::RgbImage, [left, top, right, bottom]: [f32; 4]) -> image::RgbImage {
+    let (width, height) = (picture.width() as f32, picture.height() as f32);
+    let longer = ((right - left) * width).max((bottom - top) * height);
+    let side = (longer * (1.0 + 2.0 * FACE_MARGIN))
+        .min(width)
+        .min(height)
+        .max(1.0);
+    let corner = |middle: f32, room: f32| (middle - side / 2.0).clamp(0.0, (room - side).max(0.0));
+    let (x, y) = (
+        corner(f32::midpoint(left, right) * width, width),
+        corner(f32::midpoint(top, bottom) * height, height),
+    );
+    let side = side.round() as u32;
+    let part = imageops::crop_imm(picture, x.round() as u32, y.round() as u32, side, side);
+    imageops::thumbnail(&*part, FACE_PIXELS, FACE_PIXELS)
 }
 
 fn write_jpeg(path: &Path, img: &image::RgbImage) -> ImageResult<()> {

@@ -1,1 +1,3 @@
 /target
+# Fetched by the build, by its checksum: see crates/library/models/SOURCE.txt.
+/crates/library/models/face_recognition_sface_2021dec.onnx

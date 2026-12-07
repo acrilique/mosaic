@@ -11,9 +11,10 @@
 //! The file is a row of records, each with its length and a checksum, so
 //! that a file cut short or damaged is good up to the damage and what
 //! comes after is looked for again. A record says what kind it is; kinds
-//! this version does not know are passed over, which is how a later one
-//! can keep more about a face (what it looks like, to tell whose it is)
-//! beside what is here.
+//! this version does not know are passed over, which is how what a face
+//! looks like came to be kept beside where it is: in a record of its own,
+//! so that the file of a version that only found faces is still good, and
+//! is only added to.
 
 use std::collections::HashMap;
 use std::io::{self, Seek as _, SeekFrom, Write as _};
@@ -21,6 +22,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use crate::detect::{Detection, Scanned, VERSION};
+use crate::recognise::{self, Embedding, Looked};
 use crate::scan::{Photo, Stamp};
 
 /// Followed by a number that changes whenever the layout of the file
@@ -32,6 +34,10 @@ const FOUND: u8 = 1;
 /// A record that says a photo is no longer where an earlier record has
 /// it: its path follows.
 const GONE: u8 = 2;
+
+/// A record that says what the faces found in a photo look like, for the
+/// record of the first kind that came before it for the same file.
+const LOOKS: u8 = 3;
 
 /// Superseded records the file may hold before it is written afresh, as
 /// a multiple of the records in use, and a number under which it is not
@@ -47,6 +53,10 @@ pub struct Entry {
     /// The [`VERSION`] of the detector that looked.
     pub detector: u32,
     pub scanned: Scanned,
+    /// What each face looks like, in the order of `scanned`: `None` for
+    /// one too small to say. Missing as a whole until somebody worked it
+    /// out with the recogniser the cache is for.
+    pub embeddings: Option<Vec<Option<Embedding>>>,
 }
 
 #[derive(Debug)]
@@ -54,6 +64,8 @@ pub struct FaceCache {
     file: Option<PathBuf>,
     /// The detector whose finds are kept.
     detector: u32,
+    /// The [`recognise::VERSION`] whose descriptions are kept.
+    recogniser: u32,
     entries: HashMap<PathBuf, Entry>,
     /// Records made since the file was last written to.
     unwritten: Vec<u8>,
@@ -69,6 +81,7 @@ impl Default for FaceCache {
         FaceCache {
             file: None,
             detector: VERSION,
+            recogniser: recognise::VERSION,
             entries: HashMap::new(),
             unwritten: Vec::new(),
             good: 0,
@@ -90,10 +103,19 @@ impl FaceCache {
     /// the one this program has.
     #[must_use]
     pub fn open_for(file: PathBuf, detector: u32) -> Self {
+        Self::open_with(file, detector, recognise::VERSION)
+    }
+
+    /// Like [`FaceCache::open_for`], for a recogniser of another version
+    /// too. What another one said of the faces is left out; the faces
+    /// themselves are still good.
+    #[must_use]
+    pub fn open_with(file: PathBuf, detector: u32, recogniser: u32) -> Self {
         let read = std::fs::read(&file);
         let mut cache = FaceCache {
             file: Some(file),
             detector,
+            recogniser,
             ..FaceCache::default()
         };
         let Ok(bytes) = read else {
@@ -111,12 +133,17 @@ impl FaceCache {
                 }
             } else if let Some(path) = read_gone(payload) {
                 cache.entries.remove(&path);
+            } else if let Some((path, looks)) = read_looks(payload)
+                && looks.detector == detector
+                && looks.recogniser == recogniser
+            {
+                cache.attach(&path, looks.stamp, looks.embeddings);
             }
             cache.good += (data.len() - rest.len()) as u64;
             cache.records += 1;
             data = rest;
         }
-        if cache.records > SMALL && cache.records > cache.entries.len() * WASTE {
+        if cache.records > SMALL && cache.records > cache.in_use() * WASTE {
             // Without it the file is only larger than it need be.
             let _ = cache.compact();
         }
@@ -138,6 +165,43 @@ impl FaceCache {
             .map(|entry| &entry.scanned)
     }
 
+    /// What the faces of a photo look like, one answer for each face of
+    /// [`FaceCache::get`]; `None` if that is still to be worked out. For
+    /// a photo without faces there is nothing to.
+    #[must_use]
+    pub fn embeddings(&self, photo: &Photo) -> Option<&[Option<Embedding>]> {
+        let entry = self.entries.get(&photo.path).filter(|entry| {
+            entry.stamp
+                == Stamp {
+                    modified: photo.modified,
+                    size: photo.size,
+                }
+        })?;
+        match &entry.embeddings {
+            Some(embeddings) => Some(embeddings),
+            None if entry.scanned.faces.is_empty() => Some(&[]),
+            None => None,
+        }
+    }
+
+    /// The records the entries in use take in the file.
+    fn in_use(&self) -> usize {
+        let described = self.entries.values().filter(|e| e.embeddings.is_some());
+        self.entries.len() + described.count()
+    }
+
+    fn attach(&mut self, path: &Path, stamp: Stamp, embeddings: Vec<Option<Embedding>>) -> bool {
+        match self.entries.get_mut(path) {
+            Some(entry)
+                if entry.stamp == stamp && entry.scanned.faces.len() == embeddings.len() =>
+            {
+                entry.embeddings = Some(embeddings);
+                true
+            }
+            _ => false,
+        }
+    }
+
     #[must_use]
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -155,9 +219,32 @@ impl FaceCache {
             stamp,
             detector: self.detector,
             scanned,
+            embeddings: None,
         };
         write_found(&mut self.unwritten, &path, &entry);
         self.entries.insert(path, entry);
+    }
+
+    /// Like [`FaceCache::insert`], with what the faces look like. Where
+    /// the same faces are already kept for the file as it is, only what
+    /// they look like is added.
+    pub fn insert_looked(&mut self, path: &Path, stamp: Stamp, looked: Looked) {
+        let Looked {
+            scanned,
+            embeddings,
+        } = looked;
+        let known = self.entries.get(path);
+        if !known.is_some_and(|known| known.stamp == stamp && known.scanned == scanned) {
+            self.insert(path.to_owned(), stamp, scanned);
+        }
+        if embeddings.is_empty() {
+            return;
+        }
+        if self.attach(path, stamp, embeddings)
+            && let Some(entry) = self.entries.get(path)
+        {
+            write_looks(&mut self.unwritten, path, entry, self.recogniser);
+        }
     }
 
     /// For a photo that was renamed or moved as it is: what was found in
@@ -166,6 +253,7 @@ impl FaceCache {
         if let Some(entry) = self.entries.remove(from) {
             write_gone(&mut self.unwritten, from);
             write_found(&mut self.unwritten, to, &entry);
+            write_looks(&mut self.unwritten, to, &entry, self.recogniser);
             self.entries.insert(to.to_owned(), entry);
         }
     }
@@ -228,6 +316,7 @@ impl FaceCache {
         let mut out = MAGIC.to_vec();
         for (path, entry) in &self.entries {
             write_found(&mut out, path, entry);
+            write_looks(&mut out, path, entry, self.recogniser);
         }
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent)?;
@@ -277,18 +366,9 @@ fn count_records(mut data: &[u8]) -> usize {
 /// A photo whose path is not valid Unicode is left out, and so looked at
 /// again every time, as the index does with such a folder.
 fn write_found(out: &mut Vec<u8>, path: &Path, entry: &Entry) {
-    let Some(path) = path.to_str() else {
+    let Some(mut payload) = start_record(FOUND, path, entry) else {
         return;
     };
-    let mut payload = vec![FOUND];
-    payload.extend(u32::try_from(path.len()).unwrap_or(u32::MAX).to_le_bytes());
-    payload.extend(path.as_bytes());
-    let since = entry.stamp.modified.duration_since(UNIX_EPOCH);
-    let since = since.unwrap_or_default();
-    payload.extend(since.as_secs().to_le_bytes());
-    payload.extend(since.subsec_nanos().to_le_bytes());
-    payload.extend(entry.stamp.size.to_le_bytes());
-    payload.extend(entry.detector.to_le_bytes());
     payload.push(entry.scanned.orientation);
     let faces = &entry.scanned.faces;
     payload.extend(u32::try_from(faces.len()).unwrap_or(u32::MAX).to_le_bytes());
@@ -299,6 +379,85 @@ fn write_found(out: &mut Vec<u8>, path: &Path, entry: &Entry) {
         }
     }
     write_record(out, &payload);
+}
+
+/// What the records about a file as it was begin with: which file, and
+/// which detector looked at it.
+fn start_record(kind: u8, path: &Path, entry: &Entry) -> Option<Vec<u8>> {
+    let path = path.to_str()?;
+    let mut payload = vec![kind];
+    payload.extend(u32::try_from(path.len()).unwrap_or(u32::MAX).to_le_bytes());
+    payload.extend(path.as_bytes());
+    let since = entry.stamp.modified.duration_since(UNIX_EPOCH);
+    let since = since.unwrap_or_default();
+    payload.extend(since.as_secs().to_le_bytes());
+    payload.extend(since.subsec_nanos().to_le_bytes());
+    payload.extend(entry.stamp.size.to_le_bytes());
+    payload.extend(entry.detector.to_le_bytes());
+    Some(payload)
+}
+
+/// Nothing for an entry whose faces nobody described yet.
+fn write_looks(out: &mut Vec<u8>, path: &Path, entry: &Entry, recogniser: u32) {
+    let Some(embeddings) = &entry.embeddings else {
+        return;
+    };
+    let Some(mut payload) = start_record(LOOKS, path, entry) else {
+        return;
+    };
+    payload.extend(recogniser.to_le_bytes());
+    let count = u32::try_from(embeddings.len()).unwrap_or(u32::MAX);
+    payload.extend(count.to_le_bytes());
+    for embedding in embeddings {
+        payload.push(u8::from(embedding.is_some()));
+        if let Some(embedding) = embedding {
+            payload.extend(embedding.0.map(i8::cast_unsigned));
+        }
+    }
+    write_record(out, &payload);
+}
+
+struct Looks {
+    stamp: Stamp,
+    detector: u32,
+    recogniser: u32,
+    embeddings: Vec<Option<Embedding>>,
+}
+
+fn read_looks(payload: &[u8]) -> Option<(PathBuf, Looks)> {
+    let mut data = payload.strip_prefix(&[LOOKS])?;
+    let mut take = |count: usize| {
+        let (head, rest) = data.split_at_checked(count)?;
+        data = rest;
+        Some(head)
+    };
+    let u32_of = |bytes: &[u8]| bytes.try_into().ok().map(u32::from_le_bytes);
+    let u64_of = |bytes: &[u8]| bytes.try_into().ok().map(u64::from_le_bytes);
+    let length = u32_of(take(4)?)? as usize;
+    let path = PathBuf::from(std::str::from_utf8(take(length)?).ok()?);
+    let seconds = u64_of(take(8)?)?;
+    let nanos = u32_of(take(4)?)?;
+    let modified = UNIX_EPOCH.checked_add(Duration::new(seconds, nanos))?;
+    let size = u64_of(take(8)?)?;
+    let detector = u32_of(take(4)?)?;
+    let recogniser = u32_of(take(4)?)?;
+    let count = u32_of(take(4)?)? as usize;
+    let mut embeddings = Vec::with_capacity(count.min(1000));
+    for _ in 0..count {
+        embeddings.push(if take(1)?[0] == 0 {
+            None
+        } else {
+            let bytes: [u8; recognise::SIZE] = take(recognise::SIZE)?.try_into().ok()?;
+            Some(Embedding(bytes.map(u8::cast_signed)))
+        });
+    }
+    let looks = Looks {
+        stamp: Stamp { modified, size },
+        detector,
+        recogniser,
+        embeddings,
+    };
+    Some((path, looks))
 }
 
 fn write_record(out: &mut Vec<u8>, payload: &[u8]) {
@@ -365,6 +524,7 @@ fn read_found(payload: &[u8]) -> Option<(PathBuf, Entry)> {
         stamp: Stamp { modified, size },
         detector,
         scanned: Scanned { orientation, faces },
+        embeddings: None,
     };
     Some((path, entry))
 }

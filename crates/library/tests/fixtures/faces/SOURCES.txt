@@ -1,6 +1,7 @@
-Photographs with faces, for the tests of the face detector. Each was taken
-from Wikimedia Commons, made smaller, and saved again without its metadata.
-Each is in the public domain or under CC0, as its page there says.
+Photographs with faces, for the tests of the face detector and of what
+tells faces apart. Each was taken from Wikimedia Commons, made smaller, and
+saved again without its metadata. Each is in the public domain or under
+CC0, as its page there says.
 
 five.jpg
     Source:  https://commons.wikimedia.org/wiki/File:Obama,_Cameron,_Merkel,_Hollande_and_Renzi_at_Herrenhausen_Palace.jpg
@@ -10,6 +11,11 @@ five.jpg
              or made as part of that person's official duties. As a work of
              the U.S. federal government, it is in the public domain."
     Here:    800 by 580 pixels, from 2711 by 1964.
+
+heads.jpg
+    The same photograph as five.jpg: the part of it with the five heads,
+    larger, since a face of 33 pixels is too small to tell whose it is.
+    Here:    1056 by 459 pixels, cut from the photograph at 1920 by 1391.
 
 group.jpg
     Source:  https://commons.wikimedia.org/wiki/File:Solvay_conference_1927.jpg
@@ -30,3 +36,22 @@ portrait.jpg
              public domain by waiving all of their rights to the work
              worldwide under copyright law."
     Here:    300 by 494 pixels, from 1975 by 3253.
+
+second.jpg
+    Source:  https://commons.wikimedia.org/wiki/File:President_Barack_Obama.jpg
+    Author:  Pete Souza, official White House photograph, 6 December 2012
+    Licence: Public domain, as a work of the U.S. federal government (the
+             same statement as for five.jpg).
+    Here:    300 by 375 pixels, from 2687 by 3356.
+
+third.jpg
+    Source:  https://commons.wikimedia.org/wiki/File:Barack_Obama_speaking_about_space_flight_-_201004150004HQ.jpg
+    Author:  NASA/Bill Ingalls, 15 April 2010
+    Licence: Public domain. "This file is in the public domain in the
+             United States because it was solely created by NASA. NASA
+             copyright policy states that 'NASA material is not protected
+             by copyright unless noted'."
+    Here:    420 by 587 pixels, from 2556 by 3574.
+
+The person of second.jpg and third.jpg is the second from the left of the
+five of heads.jpg and five.jpg, and the person of portrait.jpg the third.

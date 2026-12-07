@@ -9,6 +9,7 @@ use std::sync::Arc;
 use gpui_kit::{AppContext as _, Context, RenderImage, Window};
 use image::{DynamicImage, Frame};
 use mosaic_library::{Edits, Photo, ThumbCache, Working};
+use picasa_format::Rect64;
 
 use crate::ui::MosaicApp;
 
@@ -41,7 +42,14 @@ struct Slot {
 struct Request {
     key: PathBuf,
     photo: Photo,
-    edits: Edits,
+    wanted: Wanted,
+}
+
+enum Wanted {
+    /// The photo, with its edits.
+    Photo(Edits),
+    /// A face of it: its rectangle, and the quarter turns of the photo.
+    Face(Rect64, u8),
 }
 
 pub struct ThumbStore {
@@ -79,6 +87,32 @@ impl ThumbStore {
         cx: &mut Context<MosaicApp>,
     ) -> Thumb {
         let key = self.cache.path_for(photo, edits);
+        self.get_wanted(key, photo, || Wanted::Photo(edits.clone()), window, cx)
+    }
+
+    /// The small picture of a face of a photo, made and kept like the
+    /// thumbnails are.
+    pub fn get_face(
+        &mut self,
+        photo: &Photo,
+        rect: Rect64,
+        quarter_turns: u8,
+        window: &mut Window,
+        cx: &mut Context<MosaicApp>,
+    ) -> Thumb {
+        let key = self.cache.face_path_for(photo, rect, quarter_turns);
+        let wanted = || Wanted::Face(rect, quarter_turns);
+        self.get_wanted(key, photo, wanted, window, cx)
+    }
+
+    fn get_wanted(
+        &mut self,
+        key: PathBuf,
+        photo: &Photo,
+        wanted: impl FnOnce() -> Wanted,
+        window: &mut Window,
+        cx: &mut Context<MosaicApp>,
+    ) -> Thumb {
         if let Some(slot) = self.slots.get_mut(&key) {
             slot.last_used = self.frame;
             return slot.thumb.clone();
@@ -93,7 +127,7 @@ impl ThumbStore {
         self.queue.push(Request {
             key,
             photo: photo.clone(),
-            edits: edits.clone(),
+            wanted: wanted(),
         });
         if self.queue.len() > MAX_QUEUED {
             let forgotten = self.queue.remove(0);
@@ -114,7 +148,12 @@ impl ThumbStore {
                 let key = request.key;
                 let loaded = cx
                     .background_spawn(async move {
-                        let path = cache.get(&request.photo, &request.edits)?;
+                        let path = match &request.wanted {
+                            Wanted::Photo(edits) => cache.get(&request.photo, edits)?,
+                            Wanted::Face(rect, turns) => {
+                                cache.face(&request.photo, *rect, *turns)?
+                            }
+                        };
                         Ok::<_, image::ImageError>(to_render_image(image::open(path)?))
                     })
                     .await;

@@ -519,7 +519,7 @@ fn a_name_being_typed_survives_faces_arriving() {
             let input = app.viewer.as_ref().unwrap().faces[0].input.clone();
             let text = input.read(cx).value().to_string();
             let focused = input.focus_handle(cx).is_focused(window);
-            state = (text.clone(), focused, app.suggestions(&text, None));
+            state = (text.clone(), focused, app.suggestions(&text, None, &[]));
         });
         state
     };

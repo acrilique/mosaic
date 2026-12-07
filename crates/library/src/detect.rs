@@ -311,24 +311,39 @@ fn reduced_jpeg(bytes: &[u8], longest: u32) -> Option<(DynamicImage, Orientation
     Some((picture, orientation))
 }
 
+/// The picture a file holds as it is stored, no larger than it need be
+/// to have `longest` on its longer side, and its EXIF orientation.
+fn decode(bytes: &[u8], longest: u32) -> image::ImageResult<(DynamicImage, Orientation)> {
+    if let Some(read) = reduced_jpeg(bytes, longest) {
+        return Ok(read);
+    }
+    let reader = ImageReader::new(io::Cursor::new(bytes)).with_guessed_format()?;
+    let mut decoder = reader.into_decoder()?;
+    let orientation = decoder.orientation()?;
+    Ok((DynamicImage::from_decoder(decoder)?, orientation))
+}
+
 /// The picture a file holds, upright and with no side longer than
 /// `longest` unless it was already smaller, and the EXIF orientation the
 /// file had.
 pub fn load_small(bytes: &[u8], longest: u32) -> image::ImageResult<(RgbImage, u8)> {
-    let (picture, orientation) = if let Some(read) = reduced_jpeg(bytes, longest) {
-        read
-    } else {
-        let reader = ImageReader::new(io::Cursor::new(bytes)).with_guessed_format()?;
-        let mut decoder = reader.into_decoder()?;
-        let orientation = decoder.orientation()?;
-        (DynamicImage::from_decoder(decoder)?, orientation)
-    };
+    let (picture, orientation) = decode(bytes, longest)?;
     let picture = if picture.width().max(picture.height()) > longest {
         picture.thumbnail(longest, longest)
     } else {
         picture
     };
     // Turned once it is small, which is far less work.
+    let mut picture = DynamicImage::ImageRgb8(picture.into_rgb8());
+    picture.apply_orientation(orientation);
+    Ok((picture.into_rgb8(), orientation.to_exif()))
+}
+
+/// Like [`load_small`], but at the size the file gives most cheaply that
+/// has at least `longest` on its longer side, or all the file has: for
+/// when pixels are wanted and how many exactly does not matter.
+pub fn load_at_least(bytes: &[u8], longest: u32) -> image::ImageResult<(RgbImage, u8)> {
+    let (picture, orientation) = decode(bytes, longest)?;
     let mut picture = DynamicImage::ImageRgb8(picture.into_rgb8());
     picture.apply_orientation(orientation);
     Ok((picture.into_rgb8(), orientation.to_exif()))

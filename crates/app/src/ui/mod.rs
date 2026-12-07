@@ -8,6 +8,9 @@
 )]
 #![expect(clippy::unreadable_literal, reason = "colours read best as RRGGBB")]
 
+mod alike;
+#[cfg(test)]
+mod alike_tests;
 mod bottom;
 mod dialogs;
 mod edit;
@@ -60,7 +63,7 @@ use rust_i18n::t;
 
 use crate::i18n::{self, tr};
 use crate::images::{self, ThumbStore};
-use crate::model::{self, Filter, Key, Library, PhotoId, Row, SidebarRow, View};
+use crate::model::{self, Filter, GroupKey, Key, Library, PhotoId, Row, SidebarRow, View};
 use crate::state::{self, AlbumStore, Mode, Root, Settings};
 
 actions!(
@@ -193,9 +196,22 @@ struct Viewer {
 /// back there after the rows change (resize, zoom, filter, starring).
 struct Anchor {
     key: Key,
-    /// `None` for the collection's header, else a photo index within it.
-    photo: Option<usize>,
+    spot: Spot,
     offset: f32,
+}
+
+/// A place among the rows of a collection that can be found again when
+/// the rows are others.
+enum Spot {
+    Header,
+    /// The row with this photo of the collection.
+    Photo(usize),
+    /// A group of unnamed faces: the row with this one of its faces, or
+    /// what is above them.
+    Faces(GroupKey, Option<usize>),
+    /// The faces asked about for a person: the row with this one of
+    /// them, or what is above them.
+    Asked(Option<usize>),
 }
 
 pub struct MosaicApp {
@@ -215,6 +231,9 @@ pub struct MosaicApp {
     people: state::PeopleStore,
     /// What the user said is no face.
     ignored: state::IgnoredFaces,
+    /// What the user said faces are not.
+    refused: state::RefusedFaces,
+    alike: alike::Alike,
     face_scan: scan::FaceScan,
     faces_file: PathBuf,
     settings: Settings,
@@ -451,6 +470,8 @@ impl MosaicApp {
             albums: AlbumStore::load(state_file("albums.ini")),
             people: state::PeopleStore::load(state_file("people.ini")),
             ignored: state::IgnoredFaces::load(state_file("ignored-faces.txt")),
+            refused: state::RefusedFaces::load(state_file("refused-faces.txt")),
+            alike: alike::Alike::new(settings.alike, config.cache_dir.join("groups.bin")),
             face_scan: scan::FaceScan::new(),
             faces_file: config.cache_dir.join("faces.bin"),
             settings,
@@ -678,16 +699,19 @@ impl MosaicApp {
         let file = self.index_file.clone();
         let faces_file = self.faces_file.clone();
         let picasa_dirs = self.picasa_dirs.clone();
+        let (groups_file, alike) = self.alike.kept();
         self.loading = true;
         self.scan_task = Some(cx.spawn_in(window, async move |view, cx| {
-            let (folders, central, found) = cx
+            let (folders, central, found, groups) = cx
                 .background_spawn(async move {
                     let folders = mosaic_library::index::load(&file);
                     let found = mosaic_library::FaceCache::open(faces_file);
-                    (folders, model::central_names(&picasa_dirs), found)
+                    let groups = mosaic_library::likeness::load_groups(&groups_file, alike);
+                    (folders, model::central_names(&picasa_dirs), found, groups)
                 })
                 .await;
             view.update_in(cx, |view, window, cx| {
+                view.alike.remember(groups);
                 let (ours, foreign): (Vec<_>, Vec<_>) =
                     folders.into_iter().partition(|f| view.in_library(&f.path));
                 // With remembered folders, what is outside them was removed.
@@ -700,6 +724,7 @@ impl MosaicApp {
                 view.library.set_people(view.people.names());
                 view.library.set_face_cache(found);
                 view.library.set_ignored(view.ignored.all());
+                view.library.set_refused(view.refused.all());
                 view.library.set_view(view.settings.view);
                 view.loading = view.library.folders.is_empty();
                 view.show_first_folder();
@@ -721,7 +746,7 @@ impl MosaicApp {
             .find(|c| c.kind == model::Kind::Folder);
         self.anchor = first.map(|c| Anchor {
             key: c.key.clone(),
-            photo: None,
+            spot: Spot::Header,
             offset: 0.,
         });
     }
@@ -1043,7 +1068,11 @@ impl MosaicApp {
         for row in &self.rows {
             let height = match row {
                 Row::Header(_) => HEADER_HEIGHT,
-                Row::Thumbs { .. } => self.cell(),
+                Row::Thumbs { .. } | Row::Faces { .. } => self.cell(),
+                Row::Group { .. } => alike::GROUP_HEIGHT,
+                Row::Loners { .. } => self.cell() + alike::UNDER_FACE + alike::GUESS_HEIGHT,
+                Row::Asked(_) => alike::ASKED_HEIGHT,
+                Row::Suggestions { .. } => self.cell() + alike::UNDER_FACE,
             };
             self.row_tops.push(top);
             sizes.push(size(px(width), px(height)));
@@ -1054,21 +1083,44 @@ impl MosaicApp {
         if let Some(anchor) = self.anchor.take()
             && let Some(collection) = self.library.position(&anchor.key)
         {
-            let row = self.rows.iter().position(|row| match (*row, anchor.photo) {
-                (Row::Header(c), None) => c == collection,
-                (
-                    Row::Thumbs {
-                        collection: c,
-                        start,
-                        end,
-                    },
-                    Some(photo),
-                ) => c == collection && (start..end).contains(&photo),
-                _ => false,
-            });
+            let row = self.find_spot(collection, &anchor.spot);
             if let Some(row) = row {
                 let y = self.row_tops[row] + anchor.offset.min(self.cell() - 1.);
                 self.scroll.base_handle().set_offset(point(px(0.), px(-y)));
+            }
+        }
+    }
+
+    /// The row a remembered place of a collection is in now.
+    fn find_spot(&self, collection: usize, spot: &Spot) -> Option<usize> {
+        let rows = || self.rows.iter().copied();
+        let within = |row: Row| row.collection() == collection;
+        let groups = &self.library.face_groups;
+        match spot {
+            Spot::Header => rows().position(|row| row == Row::Header(collection)),
+            Spot::Photo(photo) => rows().position(|row| {
+                matches!(row, Row::Thumbs { start, end, .. } if within(row) && (start..end).contains(photo))
+            }),
+            Spot::Faces(key, face) => {
+                let wanted = groups.iter().position(|group| group.key == *key)?;
+                let exact = rows().position(|row| match (row, face) {
+                    (Row::Faces { group, start, end, .. }, Some(face)) => {
+                        group == wanted && (start..end).contains(face)
+                    }
+                    (Row::Loners { start, end, .. }, _) => (start..end).contains(&wanted),
+                    _ => false,
+                });
+                exact.or_else(|| {
+                    rows().position(|row| matches!(row, Row::Group { group, .. } if group == wanted))
+                })
+            }
+            Spot::Asked(face) => {
+                let exact = face.and_then(|face| {
+                    rows().position(|row| {
+                        matches!(row, Row::Suggestions { start, end, .. } if within(row) && (start..end).contains(&face))
+                    })
+                });
+                exact.or_else(|| rows().position(|row| row == Row::Asked(collection)))
             }
         }
     }
@@ -1094,13 +1146,21 @@ impl MosaicApp {
             .get(self.rows[row].collection())?
             .key
             .clone();
-        let photo = match self.rows[row] {
-            Row::Header(_) => None,
-            Row::Thumbs { start, .. } => Some(start),
+        let group = |group: usize| self.library.face_groups.get(group).map(|g| g.key.clone());
+        let spot = match self.rows[row] {
+            Row::Header(_) => Spot::Header,
+            Row::Thumbs { start, .. } => Spot::Photo(start),
+            Row::Group { group: at, .. } => Spot::Faces(group(at)?, None),
+            Row::Faces {
+                group: at, start, ..
+            } => Spot::Faces(group(at)?, Some(start)),
+            Row::Loners { start, .. } => Spot::Faces(group(start)?, None),
+            Row::Asked(_) => Spot::Asked(None),
+            Row::Suggestions { start, .. } => Spot::Asked(Some(start)),
         };
         Some(Anchor {
             key,
-            photo,
+            spot,
             offset: (y - self.row_tops[row]).max(0.),
         })
     }
@@ -1115,6 +1175,7 @@ impl MosaicApp {
     fn library_changed(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
         cx.notify();
+        self.compare_faces(cx);
         // Filtering and sorting come through here too, and leave the
         // index as it is.
         if self.library.revision() == self.indexed {
@@ -1399,6 +1460,7 @@ impl MosaicApp {
 impl Render for MosaicApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.thumbs.begin_frame();
+        self.alike.begin_frame();
         let alone = self.show.is_some() && self.viewer.is_some();
         let body = if alone {
             self.render_show(window, cx).into_any_element()

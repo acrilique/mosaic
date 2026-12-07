@@ -18,12 +18,17 @@ trash = "5.4.0"
 # decoder `image` uses cannot do: looking for faces in a photo of many
 # megapixels is mostly reading it. Without `rayon`: one photo, one thread.
 jpeg-decoder = { version = "0.3.2", default-features = false }
-# Runs the face detector. Without `transformers`, which is for language models.
+# Runs the networks that find faces and tell them apart. Without
+# `transformers`, which is for language models.
 tract-onnx = { version = "0.23.11", default-features = false }
 
+[build-dependencies]
+# Already built for other crates of the tree; here to check that the
+# network the build fetches is the published one.
+sha2 = "0.10"
+
 [dev-dependencies]
-# Already built for other crates of the tree; here to check that the model
-# file is the published one.
+# To check that the networks built in are the published ones.
 sha2 = "0.10"
 
 [lints]

@@ -89,6 +89,11 @@ impl MosaicApp {
                         )
                         .disabled(!detecting || left == 0),
                     )
+                    .item(menu_item(
+                        &view,
+                        tr!("menu.name_tags"),
+                        MosaicApp::name_tags_dialog,
+                    ))
                 }
             }))
     }
@@ -889,6 +894,13 @@ impl MosaicApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = &self.library.collections[collection];
+        // Under "Unnamed" there are faces, not photos.
+        let count = if c.key == Key::Unnamed {
+            let groups = self.library.face_groups.iter();
+            groups.map(|group| group.faces.len()).sum()
+        } else {
+            c.photos.len()
+        };
         let selected = self.current.as_ref() == Some(&c.key);
         let icon = match c.kind {
             Kind::Album if c.key == Key::Starred => IconName::Star,
@@ -947,7 +959,7 @@ impl MosaicApp {
                 div()
                     .text_size(px(11.))
                     .text_color(color(muted))
-                    .child(format!("({})", c.photos.len())),
+                    .child(format!("({count})")),
             )
             .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
                 view.show_collection(collection, window, cx);
@@ -1034,6 +1046,17 @@ impl MosaicApp {
                 start,
                 end,
             } => self.render_thumbs(index, collection, start..end, window, cx),
+            Row::Group { group, .. } => self.render_group(index, group, window, cx),
+            Row::Faces {
+                group, start, end, ..
+            } => self.render_faces(index, group, start..end, window, cx),
+            Row::Loners { start, end, .. } => self.render_loners(index, start..end, window, cx),
+            Row::Asked(collection) => self.render_asked(collection, cx),
+            Row::Suggestions {
+                collection,
+                start,
+                end,
+            } => self.render_asked_faces(index, collection, start..end, window, cx),
         }
     }
 
@@ -1045,7 +1068,13 @@ impl MosaicApp {
             Kind::Person => IconName::User,
             Kind::Folder => IconName::Folder,
         };
-        let count = i18n::plural("count.pictures", c.photos.len() as u64);
+        let count = if c.key == Key::Unnamed {
+            // What is shown under it is the faces, not their photos.
+            let faces = self.library.face_groups.iter().map(|g| g.faces.len());
+            i18n::plural("count.faces", faces.sum::<usize>() as u64)
+        } else {
+            i18n::plural("count.pictures", c.photos.len() as u64)
+        };
         let details = match c.date {
             Some(date) => format!("{}   ·   {count}", format_date(date)),
             None => count,

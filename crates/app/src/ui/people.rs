@@ -281,9 +281,15 @@ impl MosaicApp {
         }
     }
 
-    /// The known people a typed name could be the start of: those whose
-    /// name begins with it first, then those that have it further in.
-    pub(super) fn suggestions(&self, typed: &str, current: Option<&str>) -> Vec<String> {
+    /// The known people a typed name could be the start of: those the
+    /// face looks like (`likely`) first, then those whose name begins
+    /// with it, then those that have it further in.
+    pub(super) fn suggestions(
+        &self,
+        typed: &str,
+        current: Option<&str>,
+        likely: &[String],
+    ) -> Vec<String> {
         let typed = contact_name(typed).to_lowercase();
         if typed.is_empty() || current.is_some_and(|name| name.to_lowercase() == typed) {
             return Vec::new();
@@ -292,11 +298,16 @@ impl MosaicApp {
         let typed = typed.as_str();
         let matching = |starts: bool| {
             people.iter().filter(move |name| {
-                let name = name.to_lowercase();
-                name.contains(typed) && name.starts_with(typed) == starts
+                let lower = name.to_lowercase();
+                lower.contains(typed)
+                    && lower.starts_with(typed) == starts
+                    && !likely.contains(name)
             })
         };
-        matching(true)
+        let likely = likely.iter();
+        likely
+            .filter(|name| name.to_lowercase().contains(typed))
+            .chain(matching(true))
             .chain(matching(false))
             .filter(|name| Some(name.as_str()) != current)
             .take(SUGGESTIONS)
@@ -371,6 +382,9 @@ impl MosaicApp {
             .unwrap_or_else(|| contacts::new_id(|id| self.library.knows_contact(id)));
         self.library_will_change();
         self.error = None;
+        // Whoever said it was not theirs has now said that it is.
+        let path = self.library.photo(id).path.clone();
+        self.remember_refused(|refused| refused.allow(&path, rect, &name));
         // The app's own list is told first, so the person is known even
         // if the photo's folder cannot be written to.
         self.remember_people(|people| people.set(std::slice::from_ref(&contact), &name));
@@ -422,6 +436,20 @@ impl MosaicApp {
                 meta.unname_face(file, &face);
                 meta.forget_contact(&face.contact_id);
             });
+            return;
+        }
+        self.ignore_face(id, face, in_ini, cx);
+    }
+
+    /// Picasa's "ignore" for a face nobody named, wherever it is shown.
+    pub(super) fn ignore_face(
+        &mut self,
+        id: PhotoId,
+        face: Face,
+        in_ini: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
             return;
         }
         let path = self.library.photo(id).path.clone();
@@ -483,7 +511,7 @@ impl MosaicApp {
         self.library_changed(cx);
     }
 
-    fn remember_people(
+    pub(super) fn remember_people(
         &mut self,
         change: impl FnOnce(&mut state::PeopleStore) -> std::io::Result<()>,
     ) {
@@ -702,7 +730,17 @@ impl MosaicApp {
                     .into_any_element(),
             );
             let typed = row.input.read(cx).value().to_string();
-            let names = self.suggestions(&typed, row.name.as_deref());
+            let likely = if row.name.is_none() {
+                self.library.candidates(viewer.id, row.face.rect)
+            } else {
+                Vec::new()
+            };
+            // Picasa's question under a face it thinks it knows, until
+            // something else is typed for it.
+            if let Some(name) = likely.first().filter(|_| typed.trim().is_empty()) {
+                out.push(self.render_question(index, viewer.id, row.face.rect, name, cx));
+            }
+            let names = self.suggestions(&typed, row.name.as_deref(), &likely);
             if !names.is_empty() {
                 out.push(
                     Self::render_suggestions(index, names, Some(&row.input), cx).into_any_element(),
@@ -710,6 +748,52 @@ impl MosaicApp {
             }
         }
         out
+    }
+
+    /// "Is this Maria?" under a face, with a button for yes and one for no.
+    fn render_question(
+        &self,
+        index: usize,
+        id: PhotoId,
+        rect: Rect64,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let face = model::ShownFace { photo: id, rect };
+        let (yes, no) = (name.to_owned(), name.to_owned());
+        h_flex()
+            .id(("face-question", index))
+            .ml(px(FACE_THUMB + 4.))
+            .gap_1()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(color(ACCENT))
+                    .child(SharedString::from(t!("people.is_this", name = name))),
+            )
+            .child(
+                Button::new(("face-yes", index))
+                    .xsmall()
+                    .icon(Glyph::Check)
+                    .tooltip(tr!("people.confirm"))
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                        view.name_faces(&[face], &yes, true, cx);
+                    })),
+            )
+            .child(
+                Button::new(("face-no", index))
+                    .xsmall()
+                    .icon(Glyph::X)
+                    .tooltip(tr!("people.reject"))
+                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                        view.reject_face(face, &no, cx);
+                    })),
+            )
+            .test_support()
+            .into_any_element()
     }
 
     /// What was ignored in the open photo, each part with the button that
@@ -767,7 +851,7 @@ impl MosaicApp {
             .test_support();
         let mut out = vec![field.into_any_element()];
         let typed = self.new_face.read(cx).value().to_string();
-        let names = self.suggestions(&typed, None);
+        let names = self.suggestions(&typed, None, &[]);
         if !names.is_empty() {
             // After the rows of the faces there are, whose ids these share.
             let row = self.viewer.as_ref().map_or(0, |v| v.faces.len());
@@ -915,6 +999,7 @@ impl MosaicApp {
         self.person_becomes(name, &to);
         self.library_will_change();
         self.error = None;
+        self.remember_refused(|refused| refused.renamed(name, &to));
         self.remember_people(|people| people.set(&ids, &to));
         let folders = self.library.folders_mentioning(&ids);
         let written = self.library.update_folders(&folders, |meta| {
@@ -952,6 +1037,8 @@ impl MosaicApp {
             people.remove(&ids)?;
             people.set(std::slice::from_ref(&usual), into)
         });
+        // What was said not to be the one is not the other, who is them.
+        self.remember_refused(|refused| refused.renamed(from, into));
         self.library_changed(cx);
     }
 
@@ -1003,6 +1090,7 @@ impl MosaicApp {
             self.report_folder_error(&e);
         }
         self.remember_people(|people| people.remove(&ids));
+        self.remember_refused(|refused| refused.forget(name));
         self.library_changed(cx);
     }
 
@@ -1019,7 +1107,7 @@ impl MosaicApp {
         if self.current.as_ref() == Some(&from) {
             self.anchor = Some(Anchor {
                 key: to,
-                photo: None,
+                spot: Spot::Header,
                 offset: 0.,
             });
         }

@@ -62,6 +62,7 @@ menu:
     face_detection: Enable Face Detection
     pause_face_scan: Pause Face Scan
     resume_face_scan: Resume Face Scan
+    name_tags: Name Tags…
     zoom_fit: Fit Picture to View
     zoom_actual: Actual Size
     full_screen: Full Screen
@@ -107,6 +108,9 @@ count:
     bytes:
         one: '%{n} byte'
         other: '%{n} bytes'
+    faces:
+        one: '%{n} face'
+        other: '%{n} faces'
     seconds:
         one: '%{n} second'
         other: '%{n} seconds'
@@ -347,6 +351,22 @@ people:
     ignore_face: Ignore this face
     ignored: Ignored
     restore_face: Stop ignoring
+    is_this: Is this %{name}?
+    confirm: Yes, it is
+    reject: No, it is not
+    confirm_all:
+        one: Confirm %{n} Face
+        other: Confirm These %{n}
+    confirm_title: Confirm Faces
+    confirm_ok: Confirm
+    confirm_question:
+        one: Name %{n} face as %{name}?
+        other: Name %{n} faces as %{name}?
+    undo_confirm: Undo Confirm
+    show_more: Show More
+    asked_of: '%{shown} of %{total} faces shown'
+    suggestions_for: Is this %{name}?
+    take_out: Not one of this group
     none: No people are named in this picture.
     open_hint: Open a picture to name the people in it.
     draw_hint: Drag a box around a face on the picture, then type the name.
@@ -359,6 +379,12 @@ people:
     remove_question:
         one: Remove "%{name}"? The face in %{n} picture stays marked on it, without a name. The picture itself is not touched.
         other: Remove "%{name}"? The faces in %{n} pictures stay marked on them, without a name. The pictures themselves are not touched.
+name_tags:
+    title: Name Tags
+    suggest: Suggestion threshold
+    suggest_note: How alike a face must be to a person's for the person to be suggested. Lower suggests more, and is wrong more often.
+    group: Cluster threshold
+    group_note: How alike unnamed faces must be to be shown as one group. Lower makes larger groups, with more strangers among them.
 manager:
     title: Folder Manager
     pick: Choose a folder on the left.
@@ -378,6 +404,7 @@ error:
     remember_album: 'Could not remember the album: %{error}'
     remember_person: 'Could not remember the person: %{error}'
     remember_ignored: 'Could not remember the ignored face: %{error}'
+    remember_refused: 'Could not remember what was said of the face: %{error}'
     face_detection: 'Faces cannot be looked for: %{error}'
     remember_settings: 'Could not remember the settings: %{error}'
     export_nowhere: Choose a folder to export to.

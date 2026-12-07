@@ -8,14 +8,16 @@
 //!     --smallest P    the least width of a face, in pixels of the input (7)
 //!     --workers N     with --seconds: how many photos are looked at at once
 //!     --seconds S     goes round the photos for this long and says how many
-//!                     it got through, the way the app's scan would
+//!                     it got through, the way the app's scan would: finding
+//!                     the faces and working out what each looks like
+//!     --find-only     with --seconds: only finds the faces
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use mosaic_library::detect::{self, Detector};
-use mosaic_library::{faces, scan};
+use mosaic_library::{faces, recognise, scan};
 use picasa_format::FolderMeta;
 
 fn main() {
@@ -24,6 +26,7 @@ fn main() {
     let mut smallest = detect::SMALLEST;
     let mut workers = 1;
     let mut seconds = None;
+    let mut find_only = false;
     let mut photos: Vec<PathBuf> = Vec::new();
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
@@ -45,6 +48,7 @@ fn main() {
             Some("--smallest") => smallest = number("--smallest"),
             Some("--workers") => workers = number("--workers") as usize,
             Some("--seconds") => seconds = Some(number("--seconds")),
+            Some("--find-only") => find_only = true,
             _ => {
                 let path = PathBuf::from(arg);
                 if path.is_dir() {
@@ -70,7 +74,7 @@ fn main() {
     println!("network read in {:.1?}", start.elapsed());
 
     if let Some(seconds) = seconds {
-        throughput(&detector, &photos, workers.max(1), seconds);
+        throughput(&detector, &photos, workers.max(1), seconds, find_only);
         return;
     }
     for photo in &photos {
@@ -172,18 +176,37 @@ fn compare(photo: &Path, orientation: u8, found: &[detect::Detection]) {
     }
 }
 
-fn throughput(detector: &Detector, photos: &[PathBuf], workers: usize, seconds: f32) {
+fn throughput(
+    detector: &Detector,
+    photos: &[PathBuf],
+    workers: usize,
+    seconds: f32,
+    find_only: bool,
+) {
+    if !find_only {
+        // Read before the clock starts, as the first one was.
+        let start = Instant::now();
+        recognise::Recogniser::shared().expect("the network");
+        println!("second network read in {:.1?}", start.elapsed());
+    }
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
     let faces = AtomicUsize::new(0);
+    let described = AtomicUsize::new(0);
     let start = Instant::now();
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
                 while start.elapsed().as_secs_f32() < seconds {
                     let photo = &photos[next.fetch_add(1, Ordering::Relaxed) % photos.len()];
-                    if let Ok(scanned) = detector.scan(photo) {
-                        faces.fetch_add(scanned.faces.len(), Ordering::Relaxed);
+                    if find_only {
+                        if let Ok(scanned) = detector.scan(photo) {
+                            faces.fetch_add(scanned.faces.len(), Ordering::Relaxed);
+                        }
+                    } else if let Ok(looked) = recognise::look(photo, None) {
+                        faces.fetch_add(looked.scanned.faces.len(), Ordering::Relaxed);
+                        let told = looked.embeddings.iter().flatten().count();
+                        described.fetch_add(told, Ordering::Relaxed);
                     }
                     done.fetch_add(1, Ordering::Relaxed);
                 }
@@ -192,10 +215,13 @@ fn throughput(detector: &Detector, photos: &[PathBuf], workers: usize, seconds: 
     });
     let elapsed = start.elapsed().as_secs_f32();
     let done = done.into_inner();
-    #[expect(clippy::cast_precision_loss, reason = "a rate, for reading")]
-    let rate = done as f32 / elapsed;
+    let (faces, described) = (faces.into_inner(), described.into_inner());
+    #[expect(clippy::cast_precision_loss, reason = "rates, for reading")]
+    let (rate, face_rate) = (done as f32 / elapsed, described as f32 / elapsed);
     println!(
-        "{workers} at once: {done} photos and {} faces in {elapsed:.1} s, {rate:.1} photos a second",
-        faces.into_inner()
+        "{workers} at once: {done} photos and {faces} faces in {elapsed:.1} s, {rate:.1} photos a second"
     );
+    if !find_only {
+        println!("    {described} of the faces described, {face_rate:.1} a second");
+    }
 }
