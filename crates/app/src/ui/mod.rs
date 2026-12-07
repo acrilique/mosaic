@@ -47,7 +47,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{self, InputEvent, InputState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{Theme, ThemeMode, VirtualListScrollHandle, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -378,6 +378,11 @@ pub fn run(config: Config) {
         });
 }
 
+/// Where a key that means something while typing or in a menu is the
+/// app's. A field and an open menu pass on the keys they have no use
+/// for, and the app is above both.
+const PLAIN: &str = "Mosaic && !Input && !PopupMenu";
+
 /// Theme and keys, shared by the app and its tests.
 pub fn init(cx: &mut App) {
     Theme::change(ThemeMode::Light, None, cx);
@@ -389,25 +394,25 @@ pub fn init(cx: &mut App) {
         theme.slider_thumb = color(PANEL).into();
     });
     cx.bind_keys([
-        KeyBinding::new("escape", Back, Some("Mosaic")),
-        KeyBinding::new("left", Previous, Some("Mosaic")),
-        KeyBinding::new("right", Next, Some("Mosaic")),
-        KeyBinding::new("enter", OpenSelected, Some("Mosaic")),
+        KeyBinding::new("escape", Back, Some(PLAIN)),
+        KeyBinding::new("left", Previous, Some(PLAIN)),
+        KeyBinding::new("right", Next, Some(PLAIN)),
+        KeyBinding::new("enter", OpenSelected, Some(PLAIN)),
         KeyBinding::new("ctrl-8", ToggleStar, Some("Mosaic")),
-        KeyBinding::new("ctrl-right", RotateClockwise, Some("Mosaic")),
-        KeyBinding::new("ctrl-left", RotateCounterClockwise, Some("Mosaic")),
-        KeyBinding::new("ctrl-z", Undo, Some("Mosaic")),
-        KeyBinding::new("ctrl-y", Redo, Some("Mosaic")),
+        KeyBinding::new("ctrl-right", RotateClockwise, Some(PLAIN)),
+        KeyBinding::new("ctrl-left", RotateCounterClockwise, Some(PLAIN)),
+        KeyBinding::new("ctrl-z", Undo, Some(PLAIN)),
+        KeyBinding::new("ctrl-y", Redo, Some(PLAIN)),
         KeyBinding::new("ctrl-s", Save, Some("Mosaic")),
         KeyBinding::new("ctrl-shift-s", Export, Some("Mosaic")),
         KeyBinding::new("ctrl-p", Print, Some("Mosaic")),
         KeyBinding::new("ctrl-n", NewAlbum, Some("Mosaic")),
-        KeyBinding::new("f2", Rename, Some("Mosaic")),
-        KeyBinding::new("delete", Delete, Some("Mosaic")),
+        KeyBinding::new("f2", Rename, Some(PLAIN)),
+        KeyBinding::new("delete", Delete, Some(PLAIN)),
         KeyBinding::new("ctrl-h", Hide, Some("Mosaic")),
         KeyBinding::new("ctrl-shift-h", Unhide, Some("Mosaic")),
         KeyBinding::new("ctrl-t", ToggleTags, Some("Mosaic")),
-        KeyBinding::new("ctrl-a", SelectAll, Some("Mosaic")),
+        KeyBinding::new("ctrl-a", SelectAll, Some(PLAIN)),
         KeyBinding::new("ctrl-=", ZoomIn, Some("Mosaic")),
         KeyBinding::new("ctrl-+", ZoomIn, Some("Mosaic")),
         KeyBinding::new("ctrl--", ZoomOut, Some("Mosaic")),
@@ -1457,6 +1462,19 @@ impl MosaicApp {
     }
 }
 
+impl MosaicApp {
+    /// Escape leaves a tool before it leaves the picture.
+    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.show.is_some() {
+            self.leave_show(window, cx);
+        } else if self.viewer.as_ref().is_some_and(|v| v.tool.is_some()) {
+            self.cancel_tool(window, cx);
+        } else {
+            self.close_viewer(window, cx);
+        }
+    }
+}
+
 impl Render for MosaicApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.thumbs.begin_frame();
@@ -1478,15 +1496,11 @@ impl Render for MosaicApp {
             .bg(if alone { rgb(0x000000) } else { color(CHROME) })
             .text_color(color(TEXT))
             .text_size(px(13.))
-            .on_action(cx.listener(|view, _: &Back, window, cx| {
-                // Escape leaves a tool before it leaves the picture.
-                if view.show.is_some() {
-                    view.leave_show(window, cx);
-                } else if view.viewer.as_ref().is_some_and(|v| v.tool.is_some()) {
-                    view.cancel_tool(window, cx);
-                } else {
-                    view.close_viewer(window, cx);
-                }
+            .on_action(cx.listener(|view, _: &Back, window, cx| view.back(window, cx)))
+            // Escape in a field, which the field passes on: back to the
+            // picture, where the keys are the app's again.
+            .on_action(cx.listener(|view, _: &input::Escape, window, cx| {
+                view.focus.focus(window, cx);
             }))
             .on_action(cx.listener(|view, _: &Undo, window, cx| view.undo(window, cx)))
             .on_action(cx.listener(|view, _: &Redo, window, cx| view.redo(window, cx)))

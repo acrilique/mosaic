@@ -746,3 +746,75 @@ fn save_revert_and_batch_edits() {
         "filters=bw=1;unsharp2=1,0.600000;\r\n"
     );
 }
+
+impl Fixture {
+    fn type_in(&mut self, field: impl FnOnce(&MosaicApp) -> Entity<InputState>, text: &str) {
+        use gpui_kit::Focusable as _;
+
+        self.update(|view, window, cx| field(view).read(cx).focus_handle(cx).focus(window, cx));
+        self.act(|window, cx| window.input(text, cx));
+    }
+
+    fn viewed(&mut self) -> Option<String> {
+        self.read(|view| {
+            let viewer = view.viewer.as_ref()?;
+            Some(view.library.photo(viewer.id).file_name.clone())
+        })
+    }
+
+    fn asks(&mut self) -> bool {
+        let mut asks = false;
+        self.act(|window, _| asks = window.try_find("dialog-ok").is_some());
+        asks
+    }
+}
+
+#[test]
+fn a_key_typed_in_a_field_is_not_a_shortcut_of_the_app() {
+    let mut fx = Fixture::new("ui-field-keys");
+    // Enter opens the photo last clicked, F2 renames it and Delete
+    // deletes it: none of them from the search box.
+    let row = show(&mut fx, "Varis");
+    fx.act(|window, cx| window.click(("thumb", row * 1000 + 1), cx));
+    fx.type_in(|view| view.search.clone(), "foto_0");
+    fx.act(|window, cx| window.press("enter", cx));
+    assert_eq!(fx.viewed(), None);
+    fx.act(|window, cx| window.press("f2", cx));
+    assert!(!fx.asks());
+    fx.act(|window, cx| window.press("delete", cx));
+    assert!(!fx.asks());
+    // Escape leaves the field, and the keys are the app's again.
+    fx.act(|window, cx| window.press("escape", cx));
+    fx.act(|window, cx| window.press("enter", cx));
+    assert_eq!(fx.viewed().as_deref(), Some("foto_02.jpg"));
+    fx.act(|window, cx| window.press("right", cx));
+    assert_eq!(fx.viewed().as_deref(), Some("foto_03.jpg"));
+
+    // The arrows at either end of the caption stay in the caption, and
+    // Escape leaves it without leaving the picture.
+    fx.type_in(|view| view.photo_caption.clone(), "ab");
+    fx.act(|window, cx| window.press("right", cx));
+    assert_eq!(fx.viewed().as_deref(), Some("foto_03.jpg"));
+    fx.act(|window, cx| window.press("home", cx));
+    fx.act(|window, cx| window.press("left", cx));
+    assert_eq!(fx.viewed().as_deref(), Some("foto_03.jpg"));
+    fx.act(|window, cx| window.press("escape", cx));
+    assert_eq!(fx.viewed().as_deref(), Some("foto_03.jpg"));
+    fx.act(|window, cx| window.press("right", cx));
+    assert_eq!(fx.viewed().as_deref(), Some("foto_04.jpg"));
+    fx.act(|window, cx| window.press("escape", cx));
+    assert_eq!(fx.viewed(), None);
+}
+
+#[test]
+fn the_arrows_in_an_open_menu_do_not_step_through_the_photos() {
+    let mut fx = Fixture::new("ui-menu-keys");
+    fx.open("Varis", 2);
+    fx.act(|window, cx| window.click("menu-view", cx));
+    fx.act(|window, cx| window.press("right", cx));
+    assert_eq!(fx.viewed().as_deref(), Some("foto_03.jpg"));
+    fx.act(|window, cx| window.press("left", cx));
+    assert_eq!(fx.viewed().as_deref(), Some("foto_03.jpg"));
+    fx.act(|window, cx| window.press("escape", cx));
+    assert_eq!(fx.viewed().as_deref(), Some("foto_03.jpg"));
+}

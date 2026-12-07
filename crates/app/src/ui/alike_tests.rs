@@ -339,11 +339,15 @@ fn unnamed_faces_are_shown_in_groups_and_named_together() {
 
     // One name for the group: each face goes to the ini of its own
     // folder, as Picasa has one, under one new contact.
+    // A photo clicked earlier is what Enter opens outside a field.
+    let row = show(&mut fx, HANNOVER);
+    fx.act(|window, cx| window.click(("thumb", row * 1000), cx));
     show(&mut fx, "Unnamed");
     let row = fx.group_row();
     fx.type_into(("group-name", row), "Barack");
     fx.act(|window, cx| window.press("enter", cx));
     assert_eq!(fx.error(), None);
+    assert!(fx.read(|view| view.viewer.is_none()));
     let id = fx.contact("Barack");
     let third = found_in(&fx.path_of(FLORIDA, "third.jpg"))[0];
     let second = found_in(&fx.path_of(WASHINGTON, "second.jpg"))[0];
