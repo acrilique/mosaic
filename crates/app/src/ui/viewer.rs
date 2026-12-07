@@ -296,7 +296,13 @@ impl MosaicApp {
         };
         let ids = self.library.collections[collection].photos.clone();
 
-        let width = f32::from(window.viewport_size().width) - SIDEBAR_WIDTH - 110.;
+        // Of the strip's own part of the window: what did not fit would
+        // lie, unseen, under the panel beside it, and take the clicks
+        // meant for the panel.
+        let width = f32::from(window.viewport_size().width)
+            - SIDEBAR_WIDTH
+            - self.side_panel_width()
+            - 110.;
         let shown = ((width / STRIP_CELL).floor() as usize).clamp(1, ids.len());
         let first = index.saturating_sub(shown / 2).min(ids.len() - shown);
 
@@ -314,6 +320,8 @@ impl MosaicApp {
             .child(
                 h_flex()
                     .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
                     .justify_center()
                     .children((first..first + shown).map(|at| {
                         let id = ids[at];
@@ -327,6 +335,7 @@ impl MosaicApp {
                             .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
                                 view.show_in_viewer(id, window, cx);
                             }))
+                            .test_support()
                             .child(
                                 div()
                                     .p(px(2.))
