@@ -11,3 +11,15 @@ all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 # Its "# Errors" sections restate the signature, which AGENTS.md rules out.
 missing_errors_doc = "allow"
+
+# The face detector's arithmetic, without which the tests that look at
+# photos take twice as long. Only what runs for every pixel: the rest of
+# its crates stay quick to build.
+[profile.dev.package.tract-linalg]
+opt-level = 3
+[profile.dev.package.tract-core]
+opt-level = 3
+[profile.dev.package.tract-data]
+opt-level = 3
+[profile.dev.package.jpeg-decoder]
+opt-level = 3

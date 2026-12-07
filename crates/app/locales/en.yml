@@ -59,6 +59,9 @@ menu:
     open: View and Edit
     tools: Tools
     folder_manager: Folder Manager…
+    face_detection: Enable Face Detection
+    pause_face_scan: Pause Face Scan
+    resume_face_scan: Resume Face Scan
     zoom_fit: Fit Picture to View
     zoom_actual: Actual Size
     full_screen: Full Screen
@@ -85,6 +88,7 @@ group:
 collection:
     starred: Starred Photos
     untitled_album: Untitled album
+    unnamed: Unnamed
 library:
     loading: Looking for photos…
     no_folders: Add a folder of photos to get started.
@@ -113,6 +117,10 @@ status:
     working: Working…
     exporting: Exporting…
     printing: Preparing the pages…
+    faces: Scanning for faces… %{done} of %{total}
+    faces_paused:
+        one: Face scan paused, %{n} picture left
+        other: Face scan paused, %{n} pictures left
 tray:
     title: Photo Tray
     add_star: Add a star
@@ -336,9 +344,9 @@ people:
     add_name: Add a name
     add_manually: Add a person manually
     remove_name: Take the name off this face
-    remove_face: Remove this face
-    remove_face_ok: Remove Face
-    remove_face_question: Remove this face? It has no name, so its box is taken out of the folder's .picasa.ini, and nothing here can find it again.
+    ignore_face: Ignore this face
+    ignored: Ignored
+    restore_face: Stop ignoring
     none: No people are named in this picture.
     open_hint: Open a picture to name the people in it.
     draw_hint: Drag a box around a face on the picture, then type the name.
@@ -369,6 +377,8 @@ error:
     file: '%{file}: %{error}'
     remember_album: 'Could not remember the album: %{error}'
     remember_person: 'Could not remember the person: %{error}'
+    remember_ignored: 'Could not remember the ignored face: %{error}'
+    face_detection: 'Faces cannot be looked for: %{error}'
     remember_settings: 'Could not remember the settings: %{error}'
     export_nowhere: Choose a folder to export to.
     export_own_folder: 'Nothing was exported: %{folder} is the folder the pictures are in. Choose another location or folder name.'

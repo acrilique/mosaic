@@ -1,16 +1,16 @@
 //! What the app remembers between runs, besides the index: which folders
 //! it shows, how the library is laid out, the albums and the people.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use mosaic_library::export::{Quality, Size};
 use mosaic_library::print::{Fit, Label, Layout, Paper};
-use picasa_format::{Album, FolderMeta, IniDocument};
+use picasa_format::{Album, FolderMeta, IniDocument, Rect64};
 
-use crate::model::{FolderSort, FolderView, PhotoSort, View};
+use crate::model::{FolderSort, FolderView, Ignored, PhotoSort, View};
 
 /// The three things Picasa's Folder Manager can say about a folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +177,10 @@ const LAYOUTS: [(Layout, &str); 7] = [
 ];
 
 #[derive(Debug, Clone, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a switch of its own in the settings file"
+)]
 pub struct Settings {
     pub view: View,
     pub tags_panel: bool,
@@ -184,6 +188,8 @@ pub struct Settings {
     pub people_panel: bool,
     /// Whether the faces of the open photo are framed on it.
     pub face_boxes: bool,
+    /// Whether the photos are looked through for faces.
+    pub face_detection: bool,
     /// How long the slideshow stays on each photo.
     pub slideshow_seconds: u8,
     pub export: ExportSettings,
@@ -200,6 +206,7 @@ impl Default for Settings {
             tags_panel: false,
             people_panel: false,
             face_boxes: true,
+            face_detection: true,
             slideshow_seconds: 3,
             export: ExportSettings::default(),
             print: PrintSettings::default(),
@@ -208,6 +215,7 @@ impl Default for Settings {
 }
 
 const VIEW: &str = "View";
+const FACES: &str = "Faces";
 const SLIDESHOW: &str = "Slideshow";
 const EXPORT: &str = "Export";
 const PRINT: &str = "Print";
@@ -237,6 +245,10 @@ impl Settings {
             tags_panel: on("tags"),
             people_panel: on("people") && !on("tags"),
             face_boxes: get("faces").map_or(defaults.face_boxes, |faces| faces == "yes"),
+            face_detection: doc
+                .section(FACES)
+                .and_then(|section| section.get("detect"))
+                .map_or(defaults.face_detection, |detect| detect == "yes"),
             slideshow_seconds: doc
                 .section(SLIDESHOW)
                 .and_then(|section| section.get("seconds")?.parse().ok())
@@ -305,6 +317,8 @@ impl Settings {
         section.set("tags", yes_no(self.tags_panel));
         section.set("people", yes_no(self.people_panel));
         section.set("faces", yes_no(self.face_boxes));
+        doc.section_or_insert(FACES)
+            .set("detect", yes_no(self.face_detection));
         doc.section_or_insert(SLIDESHOW)
             .set("seconds", &self.slideshow_seconds.to_string());
 
@@ -459,6 +473,127 @@ impl PeopleStore {
     }
 }
 
+/// The parts of photos the user said are no faces, or none to be named.
+/// Kept with the settings and not with what was found in the photos:
+/// that can be found again, and this is the user's own doing.
+///
+/// A photo is known by its path alone, so that what was ignored stays so
+/// when the file changes (a caption, a save) and is looked at again; the
+/// part by its rectangle, relative to the file as stored like the ini's,
+/// which a face found again is compared with.
+///
+/// One photo to a line: the rectangles as the ini writes them, without
+/// the `rect64()`, then a tab and the path. `+ini` after a rectangle says
+/// that the ini had it.
+#[derive(Debug, Default)]
+pub struct IgnoredFaces {
+    file: Option<PathBuf>,
+    by_photo: BTreeMap<PathBuf, Vec<Ignored>>,
+}
+
+const FROM_INI: &str = "+ini";
+
+impl IgnoredFaces {
+    pub fn load(file: Option<PathBuf>) -> Self {
+        let text = file
+            .as_ref()
+            .and_then(|file| std::fs::read_to_string(file).ok());
+        let mut by_photo = BTreeMap::new();
+        for line in text.unwrap_or_default().lines() {
+            let Some((rects, path)) = line.split_once('\t') else {
+                continue;
+            };
+            let ignored: Vec<Ignored> = rects
+                .split(',')
+                .filter_map(|entry| {
+                    let (hex, from_ini) = match entry.strip_suffix(FROM_INI) {
+                        Some(hex) => (hex, true),
+                        None => (entry, false),
+                    };
+                    let rect = Rect64::parse(hex)?;
+                    Some(Ignored { rect, from_ini })
+                })
+                .collect();
+            if !ignored.is_empty() && !path.is_empty() {
+                by_photo.insert(PathBuf::from(path), ignored);
+            }
+        }
+        IgnoredFaces { file, by_photo }
+    }
+
+    pub fn all(&self) -> HashMap<PathBuf, Vec<Ignored>> {
+        let photos = self.by_photo.iter();
+        photos
+            .map(|(path, list)| (path.clone(), list.clone()))
+            .collect()
+    }
+
+    pub fn add(&mut self, photo: &Path, ignored: Ignored) -> io::Result<()> {
+        let list = self.by_photo.entry(photo.to_owned()).or_default();
+        if !list.iter().any(|known| known.rect == ignored.rect) {
+            list.push(ignored);
+        }
+        self.save()
+    }
+
+    pub fn remove(&mut self, photo: &Path, rect: Rect64) -> io::Result<()> {
+        if let Some(list) = self.by_photo.get_mut(photo) {
+            list.retain(|known| known.rect != rect);
+            if list.is_empty() {
+                self.by_photo.remove(photo);
+            }
+        }
+        self.save()
+    }
+
+    /// For photos the app itself renamed or moved, each from one path to
+    /// another.
+    pub fn moved(&mut self, moves: &[(PathBuf, PathBuf)]) -> io::Result<()> {
+        let mut any = false;
+        for (from, to) in moves {
+            if let Some(list) = self.by_photo.remove(from) {
+                self.by_photo.insert(to.clone(), list);
+                any = true;
+            }
+        }
+        if any { self.save() } else { Ok(()) }
+    }
+
+    fn save(&self) -> io::Result<()> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut text = String::new();
+        for (path, list) in &self.by_photo {
+            // A line is a photo: one whose name has a line break in it
+            // cannot be written down, and is only ignored until the app
+            // is closed.
+            let path = path.to_string_lossy();
+            if path.contains(['\n', '\r']) {
+                continue;
+            }
+            let rects: Vec<String> = list
+                .iter()
+                .map(|i| {
+                    format!(
+                        "{}{}",
+                        i.rect.to_hex(),
+                        if i.from_ini { FROM_INI } else { "" }
+                    )
+                })
+                .collect();
+            text.push_str(&rects.join(","));
+            text.push('\t');
+            text.push_str(&path);
+            text.push('\n');
+        }
+        write_whole(file, text.as_bytes())
+    }
+}
+
 /// An album id in the form of Picasa's: 32 hexadecimal digits.
 pub fn new_token() -> String {
     let random = || {
@@ -548,6 +683,7 @@ mod tests {
             tags_panel: true,
             people_panel: false,
             face_boxes: false,
+            face_detection: false,
             slideshow_seconds: 7,
             export: ExportSettings {
                 location: Some(PathBuf::from("/media/usb stick/Per enviar")),
@@ -598,6 +734,58 @@ mod tests {
         assert_eq!(saved[&ids[1]], "Glòria");
         people.remove(&ids).unwrap();
         assert!(PeopleStore::load(Some(file)).names().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ignored_faces_are_remembered_by_photo() {
+        let dir = temp_dir("ignored");
+        let file = dir.join("nested/ignored-faces.txt");
+        let mut ignored = IgnoredFaces::load(Some(file.clone()));
+        assert!(ignored.all().is_empty());
+        let rect = |hex: &str| Rect64::parse(hex).unwrap();
+        let found = Ignored {
+            rect: rect("3f845bcb59418507"),
+            from_ini: false,
+        };
+        let known = Ignored {
+            rect: rect("a3d70a3d70a3"),
+            from_ini: true,
+        };
+        // A name with all a line of the file could trip over, but a break.
+        let odd = Path::new("/fotos/2011, estiu/a\tb = [c].jpg");
+        ignored.add(odd, found).unwrap();
+        ignored.add(odd, known).unwrap();
+        ignored.add(odd, found).unwrap();
+        ignored.add(Path::new("/fotos/z.jpg"), known).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "3f845bcb59418507,a3d70a3d70a3+ini\t/fotos/2011, estiu/a\tb = [c].jpg\n\
+             a3d70a3d70a3+ini\t/fotos/z.jpg\n"
+        );
+        let mut ignored = IgnoredFaces::load(Some(file.clone()));
+        assert_eq!(ignored.all()[odd], [found, known]);
+
+        let moves = [(odd.to_owned(), PathBuf::from("/altres/d.jpg"))];
+        ignored.moved(&moves).unwrap();
+        ignored
+            .remove(Path::new("/fotos/z.jpg"), known.rect)
+            .unwrap();
+        ignored
+            .remove(Path::new("/altres/d.jpg"), found.rect)
+            .unwrap();
+        let ignored = IgnoredFaces::load(Some(file.clone()));
+        assert_eq!(ignored.all().len(), 1);
+        assert_eq!(ignored.all()[Path::new("/altres/d.jpg")], [known]);
+
+        // Lines that say nothing are passed over.
+        std::fs::write(
+            &file,
+            "no tab\n\t/p/a.jpg\nxyz\t/p/b.jpg\n1\t\n2\t/p/c.jpg\n",
+        )
+        .unwrap();
+        let ignored = IgnoredFaces::load(Some(file));
+        assert_eq!(ignored.all().len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -60,12 +60,35 @@ impl MosaicApp {
             .child(self.picture_menu(&view, has_targets))
             .child(menu_button("menu-tools", tr!("menu.tools")).dropdown_menu({
                 let view = view.clone();
+                let detecting = self.settings.face_detection;
+                let (paused, left) = (self.face_scan.paused, self.face_scan.left());
                 move |menu: PopupMenu, _, _| {
                     menu.item(menu_item(
                         &view,
                         tr!("menu.folder_manager"),
                         MosaicApp::folder_manager_dialog,
                     ))
+                    .separator()
+                    .item(
+                        menu_item(
+                            &view,
+                            tr!("menu.face_detection"),
+                            MosaicApp::toggle_face_detection,
+                        )
+                        .checked(detecting),
+                    )
+                    .item(
+                        menu_item(
+                            &view,
+                            if paused {
+                                tr!("menu.resume_face_scan")
+                            } else {
+                                tr!("menu.pause_face_scan")
+                            },
+                            MosaicApp::toggle_face_scan,
+                        )
+                        .disabled(!detecting || left == 0),
+                    )
                 }
             }))
     }
@@ -883,7 +906,7 @@ impl MosaicApp {
         };
         let key = c.key.clone();
         let view = cx.entity();
-        let accepts = !matches!(c.key, Key::Person(_));
+        let accepts = !matches!(c.key, Key::Person(_) | Key::Unnamed);
         row.pl(px(indent))
             .pr_2()
             .gap_1p5()

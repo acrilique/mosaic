@@ -2,10 +2,10 @@
 //! in a panel where each gets its name, and the people as a whole, who
 //! can be renamed, merged and removed.
 //!
-//! A face is whatever [`model::FaceInfo`] says there is. Today those all
-//! come from the ini; one found by looking at the photo would be another
-//! entry of that list, and naming it is what [`MosaicApp::name_face`]
-//! already does for a face drawn by hand: one the ini does not have yet.
+//! A face is whatever [`model::FaceInfo`] says there is: those of the
+//! ini, and those found by looking at the photo (see [`super::scan`]),
+//! which are only written to the ini when they get a name, the way
+//! [`MosaicApp::name_face`] writes one drawn by hand.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -24,13 +24,13 @@ use gpui_kit::{
 };
 use mosaic_library::Working;
 use mosaic_library::faces::{self, Placement};
-use picasa_format::folder::contact_name;
+use picasa_format::folder::{UNKNOWN_CONTACT, contact_name};
 use picasa_format::{Face, Rect64, contacts};
 
 use super::dialogs::{Form, field};
 use super::edit::Tool;
 use super::*;
-use crate::model::FaceInfo;
+use crate::model::{FaceInfo, Ignored};
 
 /// Wide enough for the name of its one button in the languages there are.
 const PANEL_WIDTH: f32 = 232.;
@@ -48,6 +48,8 @@ pub(super) const SMALLEST_FACE: f32 = 0.01;
 pub(super) struct FaceRow {
     pub face: Face,
     pub name: Option<String>,
+    /// Whether the ini has the face, or it was only found by looking.
+    pub in_ini: bool,
     pub input: Entity<InputState>,
     thumb: Option<Arc<RenderImage>>,
     /// What `thumb` was cut from, and how that was turned.
@@ -55,12 +57,24 @@ pub(super) struct FaceRow {
     _typed: Subscription,
 }
 
+/// A part of the open photo that was ignored, which the People panel
+/// lists so that it can be had back.
+pub(super) struct IgnoredRow {
+    pub ignored: Ignored,
+    thumb: Option<Arc<RenderImage>>,
+    thumb_of: (usize, u8),
+}
+
 impl Viewer {
-    /// Empties the People panel's list, handing back the small pictures
+    /// Empties the People panel's lists, handing back the small pictures
     /// for the window to let go of.
     pub(super) fn take_faces(&mut self) -> Vec<Arc<RenderImage>> {
         let rows = std::mem::take(&mut self.faces);
-        rows.into_iter().filter_map(|row| row.thumb).collect()
+        let ignored = std::mem::take(&mut self.ignored);
+        let thumbs = rows.into_iter().filter_map(|row| row.thumb);
+        thumbs
+            .chain(ignored.into_iter().filter_map(|row| row.thumb))
+            .collect()
     }
 }
 
@@ -107,6 +121,7 @@ fn face_row(info: FaceInfo, window: &mut Window, cx: &mut Context<MosaicApp>) ->
     FaceRow {
         face: info.face,
         name: info.name,
+        in_ini: info.in_ini,
         input,
         thumb: None,
         thumb_of: (0, 0),
@@ -195,11 +210,9 @@ impl MosaicApp {
         };
         let info = self.library.info(viewer.id);
         let same = viewer.faces.len() == info.faces.len()
-            && viewer
-                .faces
-                .iter()
-                .zip(&info.faces)
-                .all(|(row, face)| row.face == face.face && row.name == face.name);
+            && viewer.faces.iter().zip(&info.faces).all(|(row, face)| {
+                row.face == face.face && row.name == face.name && row.in_ini == face.in_ini
+            });
         if !same {
             let mut old = std::mem::take(&mut viewer.faces);
             for wanted in info.faces.clone() {
@@ -207,11 +220,17 @@ impl MosaicApp {
                 let row = match kept {
                     Some(at) => {
                         let mut row = old.remove(at);
-                        let name = wanted.name.clone().unwrap_or_default();
-                        row.input
-                            .update(cx, |input, cx| input.set_value(name, window, cx));
+                        // Only when the face itself got another name:
+                        // the list also changes when faces are found or
+                        // ignored around one whose name is being typed.
+                        if row.name != wanted.name {
+                            let name = wanted.name.clone().unwrap_or_default();
+                            row.input
+                                .update(cx, |input, cx| input.set_value(name, window, cx));
+                        }
                         row.face = wanted.face;
                         row.name = wanted.name;
+                        row.in_ini = wanted.in_ini;
                         row
                     }
                     None => face_row(wanted, window, cx),
@@ -222,17 +241,42 @@ impl MosaicApp {
                 cx.drop_image(thumb, Some(window));
             }
         }
+        if !viewer
+            .ignored
+            .iter()
+            .map(|row| &row.ignored)
+            .eq(&info.ignored)
+        {
+            let mut old = std::mem::take(&mut viewer.ignored);
+            for &ignored in &info.ignored {
+                let kept = old.iter().position(|row| row.ignored == ignored);
+                viewer.ignored.push(match kept {
+                    Some(at) => old.remove(at),
+                    None => IgnoredRow {
+                        ignored,
+                        thumb: None,
+                        thumb_of: (0, 0),
+                    },
+                });
+            }
+            for thumb in old.into_iter().filter_map(|row| row.thumb) {
+                cx.drop_image(thumb, Some(window));
+            }
+        }
         let Some(working) = &viewer.working else {
             return;
         };
         let of = (Arc::as_ptr(working) as usize, info.edits.rotation);
-        for row in &mut viewer.faces {
-            if row.thumb.is_none() || row.thumb_of != of {
-                let thumb = face_thumb(working, row.face.rect, of.1);
-                if let Some(stale) = row.thumb.replace(thumb) {
+        let faces = viewer.faces.iter_mut();
+        let faces = faces.map(|row| (row.face.rect, &mut row.thumb, &mut row.thumb_of));
+        let ignored = viewer.ignored.iter_mut();
+        let ignored = ignored.map(|row| (row.ignored.rect, &mut row.thumb, &mut row.thumb_of));
+        for (rect, thumb, thumb_of) in faces.chain(ignored) {
+            if thumb.is_none() || *thumb_of != of {
+                if let Some(stale) = thumb.replace(face_thumb(working, rect, of.1)) {
                     cx.drop_image(stale, Some(window));
                 }
-                row.thumb_of = of;
+                *thumb_of = of;
             }
         }
     }
@@ -356,40 +400,87 @@ impl MosaicApp {
     }
 
     /// Picasa's X beside a face. It takes the name off, and the face stays
-    /// as one nobody has named. On a face that has no name it takes the
-    /// face itself out, after asking: the rectangle may be one Picasa
-    /// found, and unlike a star it cannot be put back with another click,
-    /// least of all the second click of two on the same X.
-    fn remove_face(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// as one nobody has named. On a face that has no name it is Picasa's
+    /// "ignore": the face is not shown again, however often the photo is
+    /// looked at. Nothing is asked, since nothing is lost: the list of
+    /// what was ignored keeps the rectangle, the one Picasa found too,
+    /// and the panel gives it back.
+    fn remove_face(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(viewer) = &self.viewer else {
             return;
         };
         let Some(row) = viewer.faces.get(index) else {
             return;
         };
-        let face = row.face.clone();
+        // A save in progress writes the same ini when it ends.
+        if self.busy {
+            return;
+        }
+        let (id, face, in_ini) = (viewer.id, row.face.clone(), row.in_ini);
         if row.name.is_some() {
-            self.change_photos(&[viewer.id], cx, move |meta, file, _| {
+            self.change_photos(&[id], cx, move |meta, file, _| {
                 meta.unname_face(file, &face);
                 meta.forget_contact(&face.contact_id);
             });
             return;
         }
-        // By path: the photo may be elsewhere in the library by the answer.
-        let path = self.library.photo(viewer.id).path.clone();
-        Self::ask(
-            Form::new(tr!("people.remove_face"), tr!("people.remove_face_ok")).danger(),
-            t!("people.remove_face_question").into_owned(),
-            window,
-            cx,
-            move |view, _, cx| {
-                let ids: Vec<PhotoId> = view.library.id_of(&path).into_iter().collect();
-                view.change_photos(&ids, cx, |meta, file, _| {
-                    meta.remove_face(file, &face);
-                    meta.forget_contact(&face.contact_id);
-                });
-            },
-        );
+        let path = self.library.photo(id).path.clone();
+        let ignored = Ignored {
+            rect: face.rect,
+            from_ini: in_ini,
+        };
+        // Listed first: once the ini has let go of the face, the list is
+        // all that keeps it from being found again.
+        self.remember_ignored(cx, |list| list.add(&path, ignored));
+        if in_ini {
+            self.change_photos(&[id], cx, move |meta, file, _| {
+                meta.remove_face(file, &face);
+                meta.forget_contact(&face.contact_id);
+            });
+        }
+    }
+
+    /// Has a face that was ignored back. One the ini had is written there
+    /// again as it was: it may be one Picasa found and nothing here does.
+    fn restore_face(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(viewer) = &self.viewer else {
+            return;
+        };
+        let Some(row) = viewer.ignored.get(index) else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        let (id, ignored) = (viewer.id, row.ignored);
+        let path = self.library.photo(id).path.clone();
+        self.remember_ignored(cx, |list| list.remove(&path, ignored.rect));
+        let info = self.library.info(id);
+        let mut there = info.faces.iter();
+        let there = there.any(|f| f.in_ini && f.face.rect == ignored.rect);
+        if ignored.from_ini && !there {
+            let face = Face {
+                rect: ignored.rect,
+                contact_id: UNKNOWN_CONTACT.to_owned(),
+            };
+            self.change_photos(&[id], cx, move |meta, file, _| {
+                meta.add_face(file, &face);
+            });
+        }
+    }
+
+    fn remember_ignored(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut state::IgnoredFaces) -> std::io::Result<()>,
+    ) {
+        self.error = None;
+        if let Err(e) = change(&mut self.ignored) {
+            self.error = Some(t!("error.remember_ignored", error = e).into_owned());
+        }
+        self.library_will_change();
+        self.library.set_ignored(self.ignored.all());
+        self.library_changed(cx);
     }
 
     fn remember_people(
@@ -601,11 +692,11 @@ impl MosaicApp {
                             .tooltip(if row.name.is_some() {
                                 tr!("people.remove_name")
                             } else {
-                                tr!("people.remove_face")
+                                tr!("people.ignore_face")
                             })
                             .disabled(self.busy)
-                            .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
-                                view.remove_face(index, window, cx);
+                            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                                view.remove_face(index, cx);
                             })),
                     )
                     .into_any_element(),
@@ -617,6 +708,52 @@ impl MosaicApp {
                     Self::render_suggestions(index, names, Some(&row.input), cx).into_any_element(),
                 );
             }
+        }
+        out
+    }
+
+    /// What was ignored in the open photo, each part with the button that
+    /// has it back: Picasa's "Ignored" list, for one photo.
+    fn render_ignored_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(viewer) = self.viewer.as_ref().filter(|v| !v.ignored.is_empty()) else {
+            return Vec::new();
+        };
+        let heading = div()
+            .mt_2()
+            .text_size(px(12.))
+            .text_color(color(MUTED))
+            .child(tr!("people.ignored"));
+        let mut out = vec![heading.into_any_element()];
+        for (index, row) in viewer.ignored.iter().enumerate() {
+            let picture = div()
+                .size(px(FACE_THUMB))
+                .flex_shrink_0()
+                .rounded(px(2.))
+                .overflow_hidden()
+                .bg(color(CHROME))
+                .opacity(0.6)
+                .children(row.thumb.clone().map(|thumb| {
+                    img(ImageSource::Render(thumb))
+                        .size(px(FACE_THUMB))
+                        .object_fit(ObjectFit::Cover)
+                }));
+            out.push(
+                h_flex()
+                    .id(("face-ignored", index))
+                    .gap_1()
+                    .child(picture)
+                    .child(
+                        Button::new(("face-restore", index))
+                            .small()
+                            .label(tr!("people.restore_face"))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                                view.restore_face(index, cx);
+                            })),
+                    )
+                    .test_support()
+                    .into_any_element(),
+            );
         }
         out
     }
@@ -694,7 +831,8 @@ impl MosaicApp {
                     .overflow_y_scroll()
                     .gap_1()
                     .children(self.render_face_rows(cx))
-                    .when(nobody, |this| this.child(note(tr!("people.none")))),
+                    .when(nobody, |this| this.child(note(tr!("people.none"))))
+                    .children(self.render_ignored_rows(cx)),
             )
             .when(drawing == Some(true), |this| {
                 this.children(self.render_new_face(cx))

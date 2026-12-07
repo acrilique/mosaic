@@ -1,0 +1,13 @@
+face_detection_yunet_2026may.onnx
+
+    YuNet, a face detector by Shiqi Yu and others (libfacedetection), in the
+    form the OpenCV model zoo publishes it.
+
+    Source:  https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2026may.onnx
+    Page:    https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
+    Size:    229738 bytes
+    SHA-256: ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0
+    Licence: MIT; the text published beside the model is in LICENSE here.
+
+The file is built into the program (see ../src/detect.rs), and a test checks
+that it is the one with this hash.

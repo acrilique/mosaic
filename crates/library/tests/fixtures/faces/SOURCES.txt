@@ -1,0 +1,32 @@
+Photographs with faces, for the tests of the face detector. Each was taken
+from Wikimedia Commons, made smaller, and saved again without its metadata.
+Each is in the public domain or under CC0, as its page there says.
+
+five.jpg
+    Source:  https://commons.wikimedia.org/wiki/File:Obama,_Cameron,_Merkel,_Hollande_and_Renzi_at_Herrenhausen_Palace.jpg
+    Author:  Pete Souza, official White House photograph, 25 April 2016
+    Licence: Public domain. "This image is a work of an employee of the
+             Executive Office of the President of the United States, taken
+             or made as part of that person's official duties. As a work of
+             the U.S. federal government, it is in the public domain."
+    Here:    800 by 580 pixels, from 2711 by 1964.
+
+group.jpg
+    Source:  https://commons.wikimedia.org/wiki/File:Solvay_conference_1927.jpg
+    Author:  Benjamin Couprie, Institut International de Physique Solvay,
+             Brussels, 1927
+    Licence: Public domain. The author died in 1933, so the work is in the
+             public domain in its country of origin and wherever the term
+             is the author's life plus 70 years or fewer; it was published
+             before 1 January 1931 and is in the public domain in the
+             United States.
+    Here:    760 by 550 pixels, from 3000 by 2171.
+
+portrait.jpg
+    Source:  https://commons.wikimedia.org/wiki/File:Angela_Merkel_IMG_4162_edit.jpg
+    Author:  Christoph Braun, 17 February 2011
+    Licence: CC0 1.0 Universal Public Domain Dedication. "The person who
+             associated a work with this deed has dedicated the work to the
+             public domain by waiving all of their rights to the work
+             worldwide under copyright law."
+    Here:    300 by 494 pixels, from 1975 by 3253.

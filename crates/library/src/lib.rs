@@ -1,4 +1,6 @@
+pub mod detect;
 pub mod export;
+pub mod facecache;
 pub mod faces;
 pub mod files;
 pub mod index;
@@ -13,6 +15,7 @@ pub mod text;
 pub mod thumbs;
 pub mod watch;
 
+pub use facecache::FaceCache;
 pub use metadata::Metadata;
 pub use render::{Edits, Working};
 pub use scan::{Folder, Photo, scan};

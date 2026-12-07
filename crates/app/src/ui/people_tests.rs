@@ -95,7 +95,7 @@ impl Fixture {
 
     /// Where a face's frame is drawn on the open photo, as fractions of
     /// the picture: left, top, right, bottom.
-    fn frame(&mut self, face: usize) -> Option<[f32; 4]> {
+    pub(super) fn frame(&mut self, face: usize) -> Option<[f32; 4]> {
         let picture = self.read(|view| view.viewer.as_ref().unwrap().bounds.get());
         let mut found = None;
         self.act(|window, _| found = window.try_find(("face-box", face)).map(|f| f.bounds()));
@@ -114,7 +114,7 @@ impl Fixture {
     }
 
     /// The names in the People panel, as the photo's faces have them.
-    fn faces(&mut self) -> Vec<Option<String>> {
+    pub(super) fn faces(&mut self) -> Vec<Option<String>> {
         self.read(|view| {
             let rows = view.viewer.as_ref().unwrap().faces.iter();
             rows.map(|row| row.name.clone()).collect()
@@ -122,7 +122,7 @@ impl Fixture {
     }
 
     /// What the fields of the People panel say.
-    fn fields(&mut self) -> Vec<String> {
+    pub(super) fn fields(&mut self) -> Vec<String> {
         let view = self.view.clone();
         self.cx.update(|cx| {
             let rows = view.read(cx).viewer.as_ref().unwrap().faces.iter();
@@ -132,21 +132,25 @@ impl Fixture {
     }
 
     /// Types into the field of one of the photo's faces, over what it had.
-    fn type_name(&mut self, face: usize, text: &str) {
+    pub(super) fn type_name(&mut self, face: usize, text: &str) {
         self.act(|window, cx| window.click(("face-name", face), cx));
         self.act(|window, cx| window.press("ctrl-a", cx));
         self.act(|window, cx| window.input(text, cx));
     }
 
     /// The people listed on the left, each with how many photos.
-    fn people(&mut self) -> Vec<(String, usize)> {
+    pub(super) fn people(&mut self) -> Vec<(String, usize)> {
         self.read(|view| {
             let collections = view.library.collections.iter();
             collections
-                .filter(|c| c.kind == Kind::Person)
+                .filter(|c| matches!(c.key, Key::Person(_)))
                 .map(|c| (c.title.clone(), c.photos.len()))
                 .collect()
         })
+    }
+
+    pub(super) fn ignored_file(&self) -> String {
+        std::fs::read_to_string(self.dir.join("state/ignored-faces.txt")).unwrap_or_default()
     }
 
     fn people_file(&self) -> String {
@@ -395,22 +399,30 @@ fn faces_lose_their_names_and_people_stay_known() {
     let unnamed = named.replace("cc33", "ffffffffffffffff");
     assert_eq!(fx.section("2011 Estiu", "foto_02.jpg"), unnamed);
     assert!(!fx.ini("2011 Estiu").contains("cc33"));
-    // On a face without a name the X is about the face itself, and asks.
+    // On a face without a name the X is Picasa's "ignore". The face
+    // leaves the ini at once, without a question: the list of what was
+    // ignored keeps its rectangle, and that it was the ini's.
     fx.act(|window, cx| window.click(("face-remove", 1usize), cx));
-    fx.shot("51-remove-face");
-    assert_eq!(fx.section("2011 Estiu", "foto_02.jpg"), unnamed);
-    fx.act(|window, cx| window.click("dialog-cancel", cx));
-    assert_eq!(fx.faces().len(), 2);
-    fx.act(|window, cx| window.click(("face-remove", 1usize), cx));
-    fx.act(|window, cx| window.click("dialog-ok", cx));
     assert_eq!(fx.faces(), [Some("Maria Simó".to_owned())]);
-    assert_eq!(
-        fx.section("2011 Estiu", "foto_02.jpg"),
-        format!(
-            "faces={},{MARIA}\r\ncaption=A la platja\r\nfilters=crop64=1,20002000e000e000;enhance=1;\r\n",
-            rect(0.5, 0.5, 0.7, 0.7)
-        )
+    let without = format!(
+        "faces={},{MARIA}\r\ncaption=A la platja\r\nfilters=crop64=1,20002000e000e000;enhance=1;\r\n",
+        rect(0.5, 0.5, 0.7, 0.7)
     );
+    assert_eq!(fx.section("2011 Estiu", "foto_02.jpg"), without);
+    let photo = fx.dir.join("photos/2011 Estiu/foto_02.jpg");
+    let corner = Rect64::from_fractions(0.0, 0.0, 0.1, 0.1).to_hex();
+    assert_eq!(
+        fx.ignored_file(),
+        format!("{corner}+ini\t{}\n", photo.display())
+    );
+    fx.shot("51-ignored-face");
+    // The panel lists it, and has it back: in the ini, as it was.
+    fx.act(|window, cx| window.click(("face-restore", 0usize), cx));
+    assert_eq!(fx.faces(), [Some("Maria Simó".to_owned()), None]);
+    assert_eq!(fx.section("2011 Estiu", "foto_02.jpg"), unnamed);
+    assert_eq!(fx.ignored_file(), "");
+    fx.act(|window, cx| window.click(("face-remove", 1usize), cx));
+    assert_eq!(fx.section("2011 Estiu", "foto_02.jpg"), without);
     assert_eq!(fx.error(), None);
 
     // Over the thumbnails the panel says who is in the selected photos.

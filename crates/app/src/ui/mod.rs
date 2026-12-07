@@ -24,6 +24,9 @@ mod people;
 #[cfg(test)]
 mod people_tests;
 mod print;
+mod scan;
+#[cfg(test)]
+mod scan_tests;
 mod show;
 #[cfg(test)]
 mod show_tests;
@@ -182,6 +185,8 @@ struct Viewer {
     room: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// The photo's faces, as the People panel lists them.
     faces: Vec<people::FaceRow>,
+    /// What was ignored in the photo, listed after them.
+    ignored: Vec<people::IgnoredRow>,
 }
 
 /// Remembers what was at the top of the thumbnail view, so it can be put
@@ -208,6 +213,10 @@ pub struct MosaicApp {
     pub(crate) library: Library,
     albums: AlbumStore,
     people: state::PeopleStore,
+    /// What the user said is no face.
+    ignored: state::IgnoredFaces,
+    face_scan: scan::FaceScan,
+    faces_file: PathBuf,
     settings: Settings,
     /// Nothing can be shown yet: there is no index and the first scan runs.
     loading: bool,
@@ -405,7 +414,7 @@ pub fn init(cx: &mut App) {
 
 impl MosaicApp {
     pub fn new(config: Config, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("toolbar.search")));
+        let (search, searched) = Self::search_field(window, cx);
         let ([slider, zoom_slider], size_subscriptions) = Self::size_sliders(window, cx);
         let (caption, typed) = Self::text_field(window, cx);
         let photo_caption =
@@ -414,16 +423,7 @@ impl MosaicApp {
         let date_slider = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.005));
         let (knobs, knob_subscriptions) = Self::knobs(window, cx);
         let (new_face, face_named) = Self::new_face_field(window, cx);
-        let mut subscriptions = vec![
-            face_named,
-            cx.subscribe(&search, |view, search, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    let query = search.read(cx).value().to_string();
-                    view.change_filter(cx, |filter| filter.query = query);
-                }
-            }),
-            typed,
-        ];
+        let mut subscriptions = vec![face_named, searched, typed];
         subscriptions.extend(size_subscriptions);
         subscriptions.extend(Self::organising_subscriptions(
             &date_slider,
@@ -450,6 +450,9 @@ impl MosaicApp {
             library: Library::default(),
             albums: AlbumStore::load(state_file("albums.ini")),
             people: state::PeopleStore::load(state_file("people.ini")),
+            ignored: state::IgnoredFaces::load(state_file("ignored-faces.txt")),
+            face_scan: scan::FaceScan::new(),
+            faces_file: config.cache_dir.join("faces.bin"),
             settings,
             loading: false,
             watch: config.watch,
@@ -506,6 +509,21 @@ impl MosaicApp {
         };
         view.open_index(window, cx);
         view
+    }
+
+    /// The search box, which filters as it is typed in.
+    fn search_field(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<InputState>, Subscription) {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("toolbar.search")));
+        let searched = cx.subscribe(&search, |view, search, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                let query = search.read(cx).value().to_string();
+                view.change_filter(cx, |filter| filter.query = query);
+            }
+        });
+        (search, searched)
     }
 
     /// The sliders at the bottom right: the size of the thumbnails, and
@@ -658,13 +676,15 @@ impl MosaicApp {
     /// themselves, which takes longer.
     fn open_index(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let file = self.index_file.clone();
+        let faces_file = self.faces_file.clone();
         let picasa_dirs = self.picasa_dirs.clone();
         self.loading = true;
         self.scan_task = Some(cx.spawn_in(window, async move |view, cx| {
-            let (folders, central) = cx
+            let (folders, central, found) = cx
                 .background_spawn(async move {
                     let folders = mosaic_library::index::load(&file);
-                    (folders, model::central_names(&picasa_dirs))
+                    let found = mosaic_library::FaceCache::open(faces_file);
+                    (folders, model::central_names(&picasa_dirs), found)
                 })
                 .await;
             view.update_in(cx, |view, window, cx| {
@@ -678,6 +698,8 @@ impl MosaicApp {
                 view.library.set_roots(view.shown_roots());
                 view.library.set_albums(view.albums.albums());
                 view.library.set_people(view.people.names());
+                view.library.set_face_cache(found);
+                view.library.set_ignored(view.ignored.all());
                 view.library.set_view(view.settings.view);
                 view.loading = view.library.folders.is_empty();
                 view.show_first_folder();
@@ -737,6 +759,7 @@ impl MosaicApp {
                 if first {
                     view.show_first_folder();
                 }
+                view.forget_gone_photos();
                 cx.notify();
                 view.read_photos(window, cx);
                 view.start_watching(window, cx);
@@ -775,6 +798,9 @@ impl MosaicApp {
             if let Ok(saving) = view.read_with(cx, Self::index_snapshot) {
                 cx.background_spawn(saving).await;
             }
+            // Once the photos are known for what they are; it is the
+            // slower of the two by far, and nothing waits for it.
+            view.update_in(cx, Self::find_faces).ok();
         }));
     }
 
@@ -1117,6 +1143,8 @@ impl MosaicApp {
             let next = self.pending.remove(0);
             next(self, window, cx);
         }
+        // A photo that was saved is another picture now.
+        self.find_faces(window, cx);
     }
 
     /// Writes the index as the library is now; to be run off the UI thread.
@@ -1251,6 +1279,8 @@ impl MosaicApp {
     fn open_viewer(&mut self, key: Key, id: PhotoId, window: &mut Window, cx: &mut Context<Self>) {
         self.close_viewer(window, cx);
         self.viewer = Some(Viewer::new(key, id));
+        let path = self.library.photo(id).path.clone();
+        self.find_faces_first(&path);
         self.end_session(window, cx);
         self.selected = vec![id];
         self.show_caption(window, cx);
@@ -1356,6 +1386,8 @@ impl MosaicApp {
         if let Some(old) = viewer.image.take() {
             self.retire_picture(old, pixels, window, cx);
         }
+        let path = self.library.photo(id).path.clone();
+        self.find_faces_first(&path);
         self.selected = vec![id];
         self.end_session(window, cx);
         self.show_caption(window, cx);

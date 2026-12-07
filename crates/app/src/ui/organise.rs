@@ -565,6 +565,15 @@ impl MosaicApp {
         cx.spawn_in(window, async move |view, cx| {
             let outcome = cx.background_spawn(async move { work() }).await;
             view.update_in(cx, |view, window, cx| {
+                // What was found in a photo, and what of it was ignored,
+                // is as true of it under another name.
+                for (from, to) in &outcome.moved {
+                    view.library.found_moved(from, to);
+                }
+                if let Err(e) = view.ignored.moved(&outcome.moved) {
+                    view.error = Some(t!("error.remember_ignored", error = e).into_owned());
+                }
+                view.library.set_ignored(view.ignored.all());
                 view.moved = outcome.moved.into_iter().collect();
                 view.viewer_fallback.clone_from(&neighbour);
                 for dir in &dirs {
@@ -851,7 +860,7 @@ impl MosaicApp {
             }
             Key::Album(token) => self.add_to_album(&token, &ids, cx),
             Key::Folder(path) => self.move_dialog(&ids, &path, window, cx),
-            Key::Person(_) => {}
+            Key::Person(_) | Key::Unnamed => {}
         }
     }
 }

@@ -14,6 +14,17 @@ ttf-parser = "0.25"
 fontdb = "0.24"
 notify = "9"
 trash = "5.4.0"
+# Decodes a JPEG at a half, a quarter or an eighth of its size, which the
+# decoder `image` uses cannot do: looking for faces in a photo of many
+# megapixels is mostly reading it. Without `rayon`: one photo, one thread.
+jpeg-decoder = { version = "0.3.2", default-features = false }
+# Runs the face detector. Without `transformers`, which is for language models.
+tract-onnx = { version = "0.23.11", default-features = false }
+
+[dev-dependencies]
+# Already built for other crates of the tree; here to check that the model
+# file is the published one.
+sha2 = "0.10"
 
 [lints]
 workspace = true

@@ -316,3 +316,83 @@ impl Placement {
         Rect64::from_fractions(left, top, right, bottom)
     }
 }
+
+/// How a head, as Picasa framed one, relates to the face a detector
+/// frames in it, from the eyebrows to the chin: so many times as wide and
+/// as tall, and its middle so much of the face's height further up.
+///
+/// The source is thin and should be known for what it is: one face of one
+/// photo of one real library, which Picasa had found and `YuNet` found
+/// again, 0.644 as wide and 0.714 as tall as Picasa's rectangle and with
+/// its middle 0.09 of its own height lower. (It was also 0.07 of its
+/// width to one side, which is taken for the turn of that one head: a
+/// head has no side it leans to on the whole.) What speaks for the
+/// numbers beyond that face is the shape they give. `YuNet`'s rectangles
+/// are about 0.77 as wide as tall in pixels, so the grown ones are about
+/// 0.85, and the 46,900 rectangles of the library mentioned above are
+/// 0.83 on its usual photos. The public descriptions of the ini say how
+/// a rectangle is written and nothing of how Picasa sized one.
+pub const HEAD_WIDTH: f32 = 1.55;
+pub const HEAD_HEIGHT: f32 = 1.40;
+pub const HEAD_RISE: f32 = 0.09;
+
+/// The rectangle Picasa would have drawn for a face a detector found:
+/// the head around it, as far as the picture goes. Both as left, top,
+/// right, bottom in fractions of the upright picture.
+///
+/// This is the one place where a found face gets the rectangle it is
+/// framed with, compared with the ini's by, and written with once it has
+/// a name. What the detector said is kept as it said it, so the numbers
+/// above can change without a photo being looked at again.
+#[must_use]
+pub fn head(face: [f32; 4]) -> [f32; 4] {
+    let [left, top, right, bottom] = face;
+    let (width, height) = (right - left, bottom - top);
+    let (middle_x, middle_y) = (
+        f32::midpoint(left, right),
+        f32::midpoint(top, bottom) - height * HEAD_RISE,
+    );
+    let (half_width, half_height) = (width * HEAD_WIDTH / 2.0, height * HEAD_HEIGHT / 2.0);
+    [
+        middle_x - half_width,
+        middle_y - half_height,
+        middle_x + half_width,
+        middle_y + half_height,
+    ]
+    .map(|edge| edge.clamp(0.0, 1.0))
+}
+
+/// How much of the area two rectangles cover together they share: 0 for
+/// rectangles apart, 1 for the same one. Both as left, top, right, bottom.
+#[must_use]
+pub fn overlap(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let across = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0);
+    let down = (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+    let area = |r: [f32; 4]| (r[2] - r[0]).max(0.0) * (r[3] - r[1]).max(0.0);
+    let shared = across * down;
+    let covered = area(a) + area(b) - shared;
+    if covered > 0.0 { shared / covered } else { 0.0 }
+}
+
+/// Whether two rectangles of the same picture mark the same face: each
+/// has the middle of the other inside it.
+///
+/// Not a share of area, because the rectangles of one face differ too
+/// much in size for that: Picasa framed the head, a detector frames from
+/// the eyebrows to the chin, and a box drawn by hand is anything. Two
+/// heads side by side have their middles a head apart, which is outside
+/// each other's rectangle.
+#[must_use]
+pub fn same_face(a: Rect64, b: Rect64) -> bool {
+    let middle = |r: Rect64| {
+        (
+            u32::midpoint(u32::from(r.left), u32::from(r.right)),
+            u32::midpoint(u32::from(r.top), u32::from(r.bottom)),
+        )
+    };
+    let holds = |r: Rect64, (x, y): (u32, u32)| {
+        (u32::from(r.left)..=u32::from(r.right)).contains(&x)
+            && (u32::from(r.top)..=u32::from(r.bottom)).contains(&y)
+    };
+    holds(a, middle(b)) && holds(b, middle(a))
+}

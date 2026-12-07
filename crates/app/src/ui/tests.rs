@@ -262,10 +262,17 @@ impl Drop for Fixture {
 
 impl Fixture {
     /// Closes the app and starts it again on the same files.
-    pub(super) fn restart(mut self) -> Self {
+    pub(super) fn restart(self) -> Self {
+        self.restart_after(|| {})
+    }
+
+    /// Like [`Fixture::restart`], with something done to the files while
+    /// the app is closed.
+    pub(super) fn restart_after(mut self, between: impl FnOnce()) -> Self {
         self.keep = true;
         let dir = self.dir.clone();
         drop(self);
+        between();
         Self::start(dir)
     }
 }

@@ -19,7 +19,7 @@ const TRAY_THUMB: f32 = 40.;
 const TRAY_SHOWN: usize = 4;
 
 impl MosaicApp {
-    pub(super) fn render_status(&mut self, _: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_status(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let text = if let Some(error) = &self.error {
             error.clone()
         } else if self.busy {
@@ -71,8 +71,16 @@ impl MosaicApp {
             .border_t_1()
             .border_color(color(BORDER))
             .text_size(px(12.))
-            .when(self.error.is_some(), |this| this.text_color(color(ERROR)))
-            .child(div().truncate().child(SharedString::from(text)))
+            .gap_4()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(self.error.is_some(), |this| this.text_color(color(ERROR)))
+                    .child(SharedString::from(text)),
+            )
+            .children(self.render_face_scan(cx))
     }
 
     /// Picasa's blue album button: the selection goes to the album picked.

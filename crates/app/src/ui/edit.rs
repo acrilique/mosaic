@@ -414,6 +414,7 @@ impl Viewer {
             sharp: false,
             room: Rc::new(Cell::new(Bounds::default())),
             faces: Vec::new(),
+            ignored: Vec::new(),
         }
     }
 

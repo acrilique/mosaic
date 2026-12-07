@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, NaiveDateTime};
+use mosaic_library::detect::Scanned;
+use mosaic_library::faces::same_face;
 use mosaic_library::scan::{Known, Stamp};
-use mosaic_library::{Edits, Folder, Metadata, Photo};
+use mosaic_library::{Edits, FaceCache, Folder, Metadata, Photo};
 use picasa_format::folder::UNKNOWN_CONTACT;
-use picasa_format::{Album, Face, FolderMeta};
+use picasa_format::{Album, Face, FolderMeta, Rect64};
 use rust_i18n::t;
 
 use crate::i18n;
@@ -48,6 +50,8 @@ pub enum Key {
     Starred,
     Album(String),
     Person(String),
+    /// The photos with a face nobody has named, as in Picasa's list.
+    Unnamed,
     Folder(PathBuf),
 }
 
@@ -133,13 +137,36 @@ pub struct View {
     pub show_hidden: bool,
 }
 
-/// A face of a photo, as the ini has it, with the name of whose it is.
+/// A face of a photo, in the form the ini has for one, with the name of
+/// whose it is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FaceInfo {
     pub face: Face,
     /// `None` for a face nobody has named, or whose contact has no name
     /// anywhere.
     pub name: Option<String>,
+    /// Whether the ini has it. One that was only found by looking at the
+    /// photo is not written there until it has a name.
+    pub in_ini: bool,
+}
+
+/// A part of a photo the user said is no face, or none to be named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ignored {
+    /// Relative to the photo as the file stores it, like the ini's.
+    pub rect: Rect64,
+    /// Whether the ini had it, as a face of nobody, and lost it to this:
+    /// brought back, it is written there again, since nothing else may
+    /// know of it.
+    pub from_ini: bool,
+}
+
+/// What is known of faces apart from the ini files: what looking at the
+/// photos found, and what of that is to be left out.
+#[derive(Debug, Default)]
+pub struct Found {
+    pub cache: FaceCache,
+    pub ignored: HashMap<PathBuf, Vec<Ignored>>,
 }
 
 /// Per-photo facts pulled out of the folder's ini and the photo itself
@@ -149,7 +176,10 @@ pub struct PhotoInfo {
     pub starred: bool,
     pub hidden: bool,
     pub has_faces: bool,
+    /// Those of the ini, then those only found by looking, without the
+    /// ignored ones.
     pub faces: Vec<FaceInfo>,
+    pub ignored: Vec<Ignored>,
     pub people: Vec<String>,
     pub albums: Vec<String>,
     pub caption: Option<String>,
@@ -187,6 +217,7 @@ pub struct Library {
     /// Every person there is, by name: those in the photos and those of
     /// the app's own list.
     people: Vec<String>,
+    found: Found,
     infos: Vec<Vec<PhotoInfo>>,
     filter: Filter,
     view: View,
@@ -424,7 +455,7 @@ impl Library {
         self.infos = self
             .folders
             .iter()
-            .map(|f| folder_infos(f, &self.names))
+            .map(|f| folder_infos(f, &self.names, &self.found))
             .collect();
     }
 
@@ -444,7 +475,7 @@ impl Library {
             let at = self.folders.binary_search_by(|f| f.path.cmp(&path));
             match (at, folder) {
                 (Ok(index), Some(folder)) => {
-                    self.infos[index] = folder_infos(&folder, &self.names);
+                    self.infos[index] = folder_infos(&folder, &self.names, &self.found);
                     self.folders[index] = folder;
                 }
                 (Ok(index), None) => {
@@ -452,7 +483,8 @@ impl Library {
                     self.infos.remove(index);
                 }
                 (Err(index), Some(folder)) => {
-                    self.infos.insert(index, folder_infos(&folder, &self.names));
+                    self.infos
+                        .insert(index, folder_infos(&folder, &self.names, &self.found));
                     self.folders.insert(index, folder);
                 }
                 (Err(_), None) => {}
@@ -709,12 +741,20 @@ impl Library {
             return;
         };
         let photo = &mut self.folders[id.folder].photos[id.photo];
+        let found = self.found.cache.get(photo).cloned();
         if let Ok(file) = std::fs::metadata(&photo.path) {
             photo.modified = file.modified().unwrap_or(SystemTime::UNIX_EPOCH);
             photo.size = file.len();
         }
         photo.embedded = Some(embedded);
-        self.infos[id.folder] = folder_infos(&self.folders[id.folder], &self.names);
+        // The picture is the one it was: only what the file says of
+        // itself was written, so it need not be looked at again.
+        if let Some(found) = found {
+            self.found
+                .cache
+                .insert(photo.path.clone(), stamp(photo), found);
+        }
+        self.infos[id.folder] = folder_infos(&self.folders[id.folder], &self.names, &self.found);
         let folder = self.folders[id.folder].path.clone();
         self.note_written(&folder);
         self.rebuild();
@@ -737,7 +777,7 @@ impl Library {
         if self.resolve_names() {
             self.read_infos();
         } else {
-            self.infos[index] = folder_infos(&self.folders[index], &self.names);
+            self.infos[index] = folder_infos(&self.folders[index], &self.names, &self.found);
         }
         Ok(())
     }
@@ -758,7 +798,7 @@ impl Library {
             folder.meta.clone_from(meta);
             folder.ini = meta_stamp(folder);
         }
-        self.infos[index] = folder_infos(folder, &self.names);
+        self.infos[index] = folder_infos(folder, &self.names, &self.found);
         let path = folder.path.clone();
         self.note_written(&path);
         self.rebuild();
@@ -789,10 +829,95 @@ impl Library {
             }
         }
         for index in touched {
-            self.infos[index] = folder_infos(&self.folders[index], &self.names);
+            self.infos[index] = folder_infos(&self.folders[index], &self.names, &self.found);
             self.revision += 1;
         }
         self.rebuild();
+    }
+
+    /// Takes the cache of what was found in the photos before.
+    pub fn set_face_cache(&mut self, cache: FaceCache) {
+        self.found.cache = cache;
+        self.read_infos();
+        self.rebuild();
+    }
+
+    /// Takes the list of what is to be left out of what was found.
+    pub fn set_ignored(&mut self, ignored: HashMap<PathBuf, Vec<Ignored>>) {
+        self.found.ignored = ignored;
+        self.read_infos();
+        self.rebuild();
+    }
+
+    /// The photos nobody has looked for faces in, as they are now.
+    pub fn unscanned(&self) -> Vec<(PathBuf, Stamp)> {
+        let photos = self.folders.iter().flat_map(|f| &f.photos);
+        photos
+            .filter(|p| self.found.cache.get(p).is_none())
+            .map(|p| (p.path.clone(), stamp(p)))
+            .collect()
+    }
+
+    /// Takes in what was found in the photos, unless a photo has changed
+    /// since. Says whether any photo shows other faces for it: most do
+    /// not, and then nothing that is drawn has changed.
+    pub fn set_found(&mut self, scanned: Vec<(PathBuf, Stamp, Scanned)>) -> bool {
+        let mut touched = HashSet::new();
+        for (path, looked_at, scanned) in scanned {
+            if let Some(id) = self.id_of(&path)
+                && stamp(self.photo(id)) == looked_at
+            {
+                // An empty answer says as much of the faces as none.
+                if !scanned.faces.is_empty() {
+                    touched.insert(id.folder);
+                }
+                self.found.cache.insert(path, looked_at, scanned);
+            }
+        }
+        let mut changed = false;
+        for index in touched {
+            let infos = folder_infos(&self.folders[index], &self.names, &self.found);
+            let faces = |infos: &[PhotoInfo]| -> Vec<Vec<FaceInfo>> {
+                infos.iter().map(|info| info.faces.clone()).collect()
+            };
+            changed |= faces(&infos) != faces(&self.infos[index]);
+            self.infos[index] = infos;
+        }
+        if changed {
+            self.rebuild();
+        }
+        changed
+    }
+
+    /// Lets go of what was found in photos that are no longer in the
+    /// library. `roots` are the folders the library is made of and
+    /// `reachable` those of them that could be looked into just now. What
+    /// was found under one that could not (a disk that is not plugged in)
+    /// is kept: its photos are not gone, and looking at them all again
+    /// takes long.
+    pub fn forget_found(&mut self, roots: &[PathBuf], reachable: &[PathBuf]) -> usize {
+        let under = |roots: &[PathBuf], path: &Path| roots.iter().any(|r| path.starts_with(r));
+        let gone: Vec<PathBuf> = self
+            .found
+            .cache
+            .paths()
+            .filter(|path| self.id_of(path).is_none())
+            .filter(|path| under(reachable, path) || !under(roots, path))
+            .map(Path::to_owned)
+            .collect();
+        self.found.cache.forget(&gone);
+        gone.len()
+    }
+
+    /// Writes to the cache's file what was found since the last time.
+    pub fn save_found(&mut self) -> io::Result<()> {
+        self.found.cache.flush()
+    }
+
+    /// For a photo the app itself renamed or moved: what was found in it
+    /// goes along, so it is not looked at again.
+    pub fn found_moved(&mut self, from: &Path, to: &Path) {
+        self.found.cache.moved(from, to);
     }
 
     fn passes(&self, id: PhotoId, title_matches: bool, query: &str) -> bool {
@@ -813,7 +938,7 @@ impl Library {
         let mut candidates = self.albums_and_people();
         let mut people: Vec<String> = candidates
             .iter()
-            .filter(|c| c.kind == Kind::Person)
+            .filter(|c| matches!(c.key, Key::Person(_)))
             .map(|c| c.title.clone())
             .chain(self.own.values().cloned())
             .collect();
@@ -847,6 +972,7 @@ impl Library {
         let mut starred = Vec::new();
         let mut albums: HashMap<&str, Vec<PhotoId>> = HashMap::new();
         let mut people: HashMap<&str, Vec<PhotoId>> = HashMap::new();
+        let mut unnamed = Vec::new();
         for token in definitions.keys() {
             albums.entry(token).or_default();
         }
@@ -854,6 +980,9 @@ impl Library {
             let info = self.info(id);
             if info.starred {
                 starred.push(id);
+            }
+            if info.faces.iter().any(|face| face.name.is_none()) {
+                unnamed.push(id);
             }
             for token in &info.albums {
                 albums.entry(token).or_default().push(id);
@@ -926,6 +1055,15 @@ impl Library {
                 photos,
             ));
         }
+        // Last, where Picasa had it.
+        out.push(collection(
+            Key::Unnamed,
+            Kind::Person,
+            t!("collection.unnamed").into_owned(),
+            None,
+            String::new(),
+            unnamed,
+        ));
         out
     }
 
@@ -1010,7 +1148,10 @@ impl Library {
             if members.is_empty() {
                 continue;
             }
-            rows.push(SidebarRow::Group(kind, members.len()));
+            // "Unnamed" is listed with the people without being one.
+            let counted = members.iter();
+            let counted = counted.filter(|&&i| self.collections[i].key != Key::Unnamed);
+            rows.push(SidebarRow::Group(kind, counted.count()));
             if collapsed[group] {
                 continue;
             }
@@ -1125,7 +1266,7 @@ fn meta_stamp(folder: &Folder) -> Option<Stamp> {
     })
 }
 
-fn folder_infos(folder: &Folder, names: &HashMap<String, String>) -> Vec<PhotoInfo> {
+fn folder_infos(folder: &Folder, names: &HashMap<String, String>, found: &Found) -> Vec<PhotoInfo> {
     // Picasa ran on case-insensitive file systems: match names that way.
     let by_name: HashMap<String, _> = folder.meta.as_ref().map_or_default(|meta| {
         meta.images()
@@ -1149,6 +1290,7 @@ fn folder_infos(folder: &Folder, names: &HashMap<String, String>) -> Vec<PhotoIn
             if let Some(image) = by_name.get(&lower_name) {
                 read_record(&mut info, *image, names);
             }
+            add_found(&mut info, photo, found);
             let mut haystack = lower_name.clone();
             let texts = info.caption.iter().chain(&info.tags).chain(&info.people);
             for text in texts {
@@ -1197,11 +1339,11 @@ fn read_record(
         info.faces.push(FaceInfo {
             name: name.cloned(),
             face,
+            in_ini: true,
         });
     }
     info.starred = image.starred();
     info.hidden = image.hidden();
-    info.has_faces = !info.faces.is_empty();
     info.albums = image
         .album_tokens()
         .into_iter()
@@ -1213,6 +1355,37 @@ fn read_record(
     }
     info.edits = Edits::from_meta(&image);
     info.redo = image.redo();
+}
+
+/// Joins what looking at the photo found to what the ini says of it. A
+/// found face the ini already has, named or not, is that face and is not
+/// listed twice; one the user ignored is left out, and so is a face of
+/// nobody in the ini that was ignored but could not be taken out of it.
+fn add_found(info: &mut PhotoInfo, photo: &Photo, found: &Found) {
+    info.ignored = found.ignored.get(&photo.path).cloned().unwrap_or_default();
+    let ignored = |rect: Rect64| info.ignored.iter().any(|i| same_face(i.rect, rect));
+    let in_ini: Vec<Rect64> = info.faces.iter().map(|f| f.face.rect).collect();
+    info.faces
+        .retain(|f| f.name.is_some() || !ignored(f.face.rect));
+    if let Some(scanned) = found.cache.get(photo) {
+        let mut rects: Vec<Rect64> = scanned
+            .faces
+            .iter()
+            .map(|face| face.stored_rect(scanned.orientation))
+            .filter(|&rect| !ignored(rect) && !in_ini.iter().any(|&known| same_face(known, rect)))
+            .collect();
+        // In a fixed order, whatever the detector was surest of.
+        rects.sort_by_key(|rect| (rect.left, rect.top));
+        info.faces.extend(rects.into_iter().map(|rect| FaceInfo {
+            face: Face {
+                rect,
+                contact_id: UNKNOWN_CONTACT.to_owned(),
+            },
+            name: None,
+            in_ini: false,
+        }));
+    }
+    info.has_faces = !info.faces.is_empty();
 }
 
 /// Picasa stores dates as days since 30 December 1899 (the OLE convention).
@@ -1413,7 +1586,9 @@ pub(crate) mod tests {
             .filter(|c| c.kind == Kind::Person)
             .map(|c| (c.title.as_str(), c.photos.len()))
             .collect();
-        assert_eq!(people, [("Anna", 2), ("New name", 1)]);
+        // After the people, the photos with a face of nobody: each has
+        // one in the ini, and one of a contact without a name anywhere.
+        assert_eq!(people, [("Anna", 2), ("New name", 1), ("Unnamed", 3)]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

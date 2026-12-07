@@ -55,6 +55,9 @@ menu:
     open: Mostra i edita
     tools: Eines
     folder_manager: Gestor de carpetes…
+    face_detection: Activa la detecció de cares
+    pause_face_scan: Atura la cerca de cares
+    resume_face_scan: Reprèn la cerca de cares
     zoom_fit: Ajusta la imatge a la vista
     zoom_actual: Mida real
     full_screen: Pantalla completa
@@ -81,6 +84,7 @@ group:
 collection:
     starred: Fotos destacades
     untitled_album: Àlbum sense títol
+    unnamed: Sense nom
 library:
     loading: S'estan cercant fotos…
     no_folders: Afegiu una carpeta de fotos per començar.
@@ -109,6 +113,10 @@ status:
     working: S'està treballant…
     exporting: S'està exportant…
     printing: S'estan preparant les pàgines…
+    faces: S'estan cercant cares… %{done} de %{total}
+    faces_paused:
+        one: Cerca de cares aturada, queda %{n} foto
+        other: Cerca de cares aturada, queden %{n} fotos
 tray:
     title: Safata de fotos
     add_star: Afegeix una estrella
@@ -331,10 +339,9 @@ people:
     add_name: Afegeix un nom
     add_manually: Afegeix una persona a mà
     remove_name: Treu el nom d'aquesta cara
-    remove_face: Treu aquesta cara
-    remove_face_ok: Treu la cara
-    remove_face_question: Voleu treure aquesta cara? No té nom, de manera que el seu requadre surt del .picasa.ini de la carpeta, i aquí no hi ha res que
-        el pugui tornar a trobar.
+    ignore_face: Ignora aquesta cara
+    ignored: Ignorades
+    restore_face: Deixa d'ignorar
     none: No hi ha cap persona amb nom en aquesta foto.
     open_hint: Obriu una foto per posar nom a les persones que hi surten.
     draw_hint: Arrossegueu un requadre al voltant d'una cara de la foto i escriviu-ne el nom.
@@ -365,6 +372,8 @@ error:
     file: '%{file}: %{error}'
     remember_album: "No s'ha pogut recordar l'àlbum: %{error}"
     remember_person: "No s'ha pogut recordar la persona: %{error}"
+    remember_ignored: "No s'ha pogut recordar la cara ignorada: %{error}"
+    face_detection: 'No es poden cercar cares: %{error}'
     remember_settings: "No s'ha pogut recordar la configuració: %{error}"
     export_nowhere: Trieu una carpeta on exportar.
     export_own_folder: "No s'ha exportat res: %{folder} és la carpeta on són les imatges. Trieu una altra ubicació o un altre nom de carpeta."
