@@ -925,7 +925,7 @@ impl MosaicApp {
                 Button::new("face-add")
                     .small()
                     .label(tr!("people.add_manually"))
-                    .disabled(!ready)
+                    .disabled(!ready || self.viewing_video())
                     .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
                         view.start_face_tool(window, cx);
                     })),

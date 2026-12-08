@@ -261,12 +261,44 @@ impl Detector {
     /// Opens a photo and looks for faces in it.
     pub fn scan(&self, path: &Path) -> Result<Scanned, ScanError> {
         let bytes = std::fs::read(path).map_err(ScanError::Unreadable)?;
-        let (picture, orientation) =
-            load_small(&bytes, INPUT).map_err(|e| ScanError::Undecodable(e.to_string()))?;
+        let (picture, orientation) = load_small(File::of(path, &bytes), INPUT)
+            .map_err(|e| ScanError::Undecodable(e.to_string()))?;
         Ok(Scanned {
             orientation,
             faces: self.detect(&picture)?,
         })
+    }
+}
+
+/// A photo's file, held in memory.
+#[derive(Debug, Clone, Copy)]
+pub struct File<'a> {
+    pub bytes: &'a [u8],
+    /// A camera's RAW file, which its name says and its contents do not:
+    /// read as the TIFF most of them also are, it gives a thumbnail.
+    pub raw: bool,
+}
+
+impl<'a> File<'a> {
+    #[must_use]
+    pub fn of(path: &Path, bytes: &'a [u8]) -> Self {
+        File {
+            bytes,
+            raw: crate::raw::is_raw(path),
+        }
+    }
+}
+
+/// Bytes that are not known to be anything else: a picture to look at.
+impl<'a> From<&'a [u8]> for File<'a> {
+    fn from(bytes: &'a [u8]) -> Self {
+        File { bytes, raw: false }
+    }
+}
+
+impl<'a> From<&'a Vec<u8>> for File<'a> {
+    fn from(bytes: &'a Vec<u8>) -> Self {
+        File { bytes, raw: false }
     }
 }
 
@@ -284,7 +316,7 @@ fn fit(picture: &RgbImage, longest: u32) -> (u32, u32) {
 /// (a half, a quarter, an eighth) that is not under `longest`, and its
 /// EXIF orientation. `None` for anything else, and for a JPEG of a kind
 /// that decoder does not read.
-fn reduced_jpeg(bytes: &[u8], longest: u32) -> Option<(DynamicImage, Orientation)> {
+pub(crate) fn reduced_jpeg(bytes: &[u8], longest: u32) -> Option<(DynamicImage, Orientation)> {
     if !bytes.starts_with(&[0xFF, 0xD8]) {
         return None;
     }
@@ -313,7 +345,12 @@ fn reduced_jpeg(bytes: &[u8], longest: u32) -> Option<(DynamicImage, Orientation
 
 /// The picture a file holds as it is stored, no larger than it need be
 /// to have `longest` on its longer side, and its EXIF orientation.
-fn decode(bytes: &[u8], longest: u32) -> image::ImageResult<(DynamicImage, Orientation)> {
+fn decode(file: File<'_>, longest: u32) -> image::ImageResult<(DynamicImage, Orientation)> {
+    let bytes = file.bytes;
+    if file.raw {
+        let loaded = crate::raw::load(bytes, crate::raw::Want::Quick(longest))?;
+        return Ok((loaded.image, loaded.orientation));
+    }
     if let Some(read) = reduced_jpeg(bytes, longest) {
         return Ok(read);
     }
@@ -326,8 +363,11 @@ fn decode(bytes: &[u8], longest: u32) -> image::ImageResult<(DynamicImage, Orien
 /// The picture a file holds, upright and with no side longer than
 /// `longest` unless it was already smaller, and the EXIF orientation the
 /// file had.
-pub fn load_small(bytes: &[u8], longest: u32) -> image::ImageResult<(RgbImage, u8)> {
-    let (picture, orientation) = decode(bytes, longest)?;
+pub fn load_small<'a>(
+    file: impl Into<File<'a>>,
+    longest: u32,
+) -> image::ImageResult<(RgbImage, u8)> {
+    let (picture, orientation) = decode(file.into(), longest)?;
     let picture = if picture.width().max(picture.height()) > longest {
         picture.thumbnail(longest, longest)
     } else {
@@ -342,8 +382,11 @@ pub fn load_small(bytes: &[u8], longest: u32) -> image::ImageResult<(RgbImage, u
 /// Like [`load_small`], but at the size the file gives most cheaply that
 /// has at least `longest` on its longer side, or all the file has: for
 /// when pixels are wanted and how many exactly does not matter.
-pub fn load_at_least(bytes: &[u8], longest: u32) -> image::ImageResult<(RgbImage, u8)> {
-    let (picture, orientation) = decode(bytes, longest)?;
+pub fn load_at_least<'a>(
+    file: impl Into<File<'a>>,
+    longest: u32,
+) -> image::ImageResult<(RgbImage, u8)> {
+    let (picture, orientation) = decode(file.into(), longest)?;
     let mut picture = DynamicImage::ImageRgb8(picture.into_rgb8());
     picture.apply_orientation(orientation);
     Ok((picture.into_rgb8(), orientation.to_exif()))

@@ -5,14 +5,18 @@ pub mod export;
 pub mod facecache;
 pub mod faces;
 pub mod files;
+#[cfg(any(test, feature = "test-support"))]
+pub mod fixtures;
 pub mod index;
 pub mod likeness;
 pub mod metadata;
 pub mod movie;
+pub mod open;
 pub mod ops;
 mod pdf;
 pub mod poster;
 pub mod print;
+pub mod raw;
 pub mod recognise;
 pub mod render;
 pub mod save;
@@ -20,6 +24,7 @@ pub mod scan;
 pub mod screensaver;
 pub mod text;
 pub mod thumbs;
+pub mod video;
 pub mod watch;
 pub mod web;
 

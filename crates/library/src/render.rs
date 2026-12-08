@@ -322,6 +322,12 @@ fn changes_pixels(filter: &Filter) -> bool {
 /// The picture's size in pixels as stored, without decoding it.
 #[must_use]
 pub fn dimensions(path: &Path) -> Option<(u32, u32)> {
+    if crate::video::is_video(path) {
+        return None;
+    }
+    if crate::raw::is_raw(path) {
+        return crate::raw::dimensions(path);
+    }
     ImageReader::open(path)
         .ok()?
         .with_guessed_format()
@@ -348,6 +354,13 @@ pub fn load_oriented(path: &Path) -> ImageResult<DynamicImage> {
 /// The picture upright, and the EXIF orientation (1 to 8) that said how
 /// to turn what the file stores to get it so.
 fn load_upright(path: &Path) -> ImageResult<(DynamicImage, u8)> {
+    if crate::video::is_video(path) {
+        return Err(not_a_picture(path));
+    }
+    if crate::raw::is_raw(path) {
+        let (img, orientation, _) = crate::raw::load_upright(path, crate::raw::Want::Full)?;
+        return Ok((img, orientation));
+    }
     let reader = ImageReader::new(BufReader::new(std::fs::File::open(path)?));
     // Trust the contents over the extension: mislabelled files are common.
     let mut decoder = reader.with_guessed_format()?.into_decoder()?;
@@ -355,6 +368,14 @@ fn load_upright(path: &Path) -> ImageResult<(DynamicImage, u8)> {
     let mut img = DynamicImage::from_decoder(decoder)?;
     img.apply_orientation(orientation);
     Ok((img, orientation.to_exif()))
+}
+
+/// A video has pictures, and is none: nothing here draws one.
+pub(crate) fn not_a_picture(path: &Path) -> image::ImageError {
+    image::ImageError::IoError(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        format!("{} is a video", path.display()),
+    ))
 }
 
 pub fn render(path: &Path, edits: &Edits) -> ImageResult<DynamicImage> {
@@ -400,6 +421,39 @@ impl Working {
     }
 
     pub fn load(path: &Path, max_edge: u32) -> ImageResult<Self> {
+        Self::load_as(path, max_edge, false)
+    }
+
+    /// Like [`Working::load`], for a picture that is looked at small and
+    /// in passing: a RAW file's is the one the camera made, whatever its
+    /// size, and never developed here if there is one.
+    pub fn load_quickly(path: &Path, max_edge: u32) -> ImageResult<Self> {
+        Self::load_as(path, max_edge, true)
+    }
+
+    fn load_as(path: &Path, max_edge: u32, quickly: bool) -> ImageResult<Self> {
+        if crate::raw::is_raw(path) {
+            let want = if quickly {
+                crate::raw::Want::Quick(max_edge)
+            } else {
+                crate::raw::Want::Pixels(max_edge)
+            };
+            let (img, orientation, full_size) = crate::raw::load_upright(path, want)?;
+            let mut working = Working::new(img, max_edge);
+            // What was read may be smaller than the photo is.
+            let longest = full_size.0.max(full_size.1).max(1);
+            let shown = working.image.width().max(working.image.height());
+            #[expect(clippy::cast_precision_loss, reason = "a ratio of picture sizes")]
+            let scale = (shown as f32 / longest as f32).min(1.0);
+            working.scale = scale;
+            working.full_size = if shown >= longest {
+                (working.image.width(), working.image.height())
+            } else {
+                full_size
+            };
+            working.orientation = orientation;
+            return Ok(working);
+        }
         let (img, orientation) = load_upright(path)?;
         Ok(Working {
             orientation,

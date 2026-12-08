@@ -1006,11 +1006,26 @@ fn the_movie_maker_takes_clips_and_audio_and_creates() {
     assert_eq!(*frames, 75);
     assert_eq!(
         fx.said(),
-        [
-            format!("The movie was written to {} (0:03).", made.display()),
-            "Mosaic does not show videos, so it is not in the library.".to_owned()
-        ]
+        [format!(
+            "The movie was written to {} (0:03).",
+            made.display()
+        )]
     );
+    // It is among the photos now, as Picasa's movies were: its folder
+    // has joined the library, and it is the one selected there.
+    let shown = fx.read(|view| {
+        let movies = view
+            .library
+            .collections
+            .iter()
+            .find(|c| c.title == "Movies");
+        let listed = movies.map_or_default(|c| c.photos.clone());
+        let name = |id: &PhotoId| view.library.photo(*id).file_name.clone();
+        let selected: Vec<String> = view.selected.iter().map(name).collect();
+        (listed.iter().map(name).collect::<Vec<_>>(), selected)
+    });
+    assert_eq!(shown.0, ["Nadal 2014.mp4"]);
+    assert_eq!(shown.1, ["Nadal 2014.mp4"]);
     fx.shot("52-movie-made");
     fx.act(|window, cx| window.click("dialog-ok", cx));
     assert_eq!(

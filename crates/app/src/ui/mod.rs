@@ -41,6 +41,9 @@ mod show_tests;
 mod tags;
 #[cfg(test)]
 mod tests;
+mod video;
+#[cfg(test)]
+mod video_tests;
 mod viewer;
 
 use std::collections::HashSet;
@@ -195,6 +198,8 @@ struct Viewer {
     faces: Vec<people::FaceRow>,
     /// What was ignored in the photo, listed after them.
     ignored: Vec<people::IgnoredRow>,
+    /// The open one is a video: the moment of it that is shown.
+    video: Option<video::Still>,
 }
 
 /// Remembers what was at the top of the thumbnail view, so it can be put
@@ -299,8 +304,15 @@ pub struct MosaicApp {
     /// the movie being made.
     create: create::State,
     outside: Arc<dyn Outside>,
+    /// What reads the pictures of videos, if this computer has it.
+    video: Option<Arc<dyn mosaic_library::video::Tools>>,
+    /// The bar under an open video: the moment of it that is shown.
+    video_slider: Entity<SliderState>,
     /// What the last export or print said when it ended.
     report: Option<Vec<String>>,
+    /// What was just done, for the status bar to say until something
+    /// else is looked at.
+    notice: Option<String>,
 
     /// Bumped whenever `library.collections` changes.
     generation: u64,
@@ -439,6 +451,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-1", ZoomActual, Some("Mosaic")),
         KeyBinding::new("f11", FullScreen, Some("Mosaic")),
         KeyBinding::new("ctrl-4", Slideshow, Some("Mosaic")),
+        KeyBinding::new("space", PlayPause, Some(PLAIN)),
         // With the photo alone on the screen only these keys do anything:
         // nothing shows what Delete or Ctrl+H would have done.
         KeyBinding::new("escape", Back, Some(CREATING)),
@@ -462,13 +475,11 @@ impl MosaicApp {
         let (search, searched) = Self::search_field(window, cx);
         let ([slider, zoom_slider], size_subscriptions) = Self::size_sliders(window, cx);
         let (caption, typed) = Self::text_field(window, cx);
-        let photo_caption =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("viewer.make_caption")));
-        let new_tag = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("tags.add")));
-        let date_slider = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.005));
+        let (photo_caption, new_tag, date_slider) = Self::organising_fields(window, cx);
         let (knobs, knob_subscriptions) = Self::knobs(window, cx);
         let (new_face, face_named) = Self::new_face_field(window, cx);
-        let mut subscriptions = vec![face_named, searched, typed];
+        let (video_slider, video_moved) = Self::video_bar(window, cx);
+        let mut subscriptions = vec![face_named, searched, typed, video_moved];
         subscriptions.extend(size_subscriptions);
         subscriptions.extend(Self::organising_subscriptions(
             &date_slider,
@@ -485,6 +496,7 @@ impl MosaicApp {
         let settings_file = state_file("settings.ini");
         let settings = settings_file.as_deref().map_or_default(Settings::load);
         let create = create::State::new(&config);
+        let video = config.outside.video();
         let mut view = MosaicApp {
             focus,
             roots: config.roots,
@@ -511,7 +523,7 @@ impl MosaicApp {
             index_task: None,
             collapsed: [false; 3],
             closed_dirs: HashSet::new(),
-            thumbs: ThumbStore::new(config.cache_dir.join("thumbnails")),
+            thumbs: ThumbStore::new(config.cache_dir.join("thumbnails"), video.clone()),
             thumb_size: THUMB_DEFAULT,
             slider,
             zoom_slider,
@@ -537,7 +549,10 @@ impl MosaicApp {
             print_dir: config.cache_dir.join("print"),
             create,
             outside: config.outside,
+            video,
+            video_slider,
             report: None,
+            notice: None,
             generation: 0,
             layout: (0, 0, u64::MAX),
             rows: Vec::new(),
@@ -666,6 +681,18 @@ impl MosaicApp {
             })
             .collect();
         (knobs, subscriptions)
+    }
+
+    /// The caption line, the tag field and the date slider.
+    fn organising_fields(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<InputState>, Entity<InputState>, Entity<SliderState>) {
+        let photo_caption =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("viewer.make_caption")));
+        let new_tag = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("tags.add")));
+        let date_slider = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.005));
+        (photo_caption, new_tag, date_slider)
     }
 
     /// What the date slider, the caption line and the tag field do.
@@ -813,6 +840,7 @@ impl MosaicApp {
                     view.show_first_folder();
                 }
                 view.forget_gone_photos();
+                view.tell_of_ffmpeg(window, cx);
                 cx.notify();
                 view.read_photos(window, cx);
                 view.start_watching(window, cx);
@@ -1281,6 +1309,7 @@ impl MosaicApp {
         cx: &mut Context<Self>,
     ) {
         self.focus.focus(window, cx);
+        self.notice = None;
         let Some(c) = self.library.collections.get(collection) else {
             return;
         };
@@ -1290,7 +1319,7 @@ impl MosaicApp {
         let key = c.key.clone();
 
         if event.click_count() >= 2 {
-            self.open_viewer(key, id, window, cx);
+            self.open_photo(key, id, window, cx);
             return;
         }
         let modifiers = event.modifiers();
@@ -1332,7 +1361,8 @@ impl MosaicApp {
     }
 
     fn rotate(&mut self, quarter_turns: u8, window: &mut Window, cx: &mut Context<Self>) {
-        let targets = self.targets();
+        // Picasa turned photos only; a video here is shown as it says.
+        let (targets, _) = self.without_videos(&self.targets());
         self.change_photos(&targets, cx, move |meta, name, rotation| {
             meta.set_rotation(name, (rotation + quarter_turns) % 4);
         });
@@ -1380,6 +1410,7 @@ impl MosaicApp {
     fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_caption(window, cx);
         self.end_show(window, cx);
+        self.notice = None;
         if let Some(mut viewer) = self.viewer.take() {
             let faces = viewer.take_faces();
             for image in viewer.image.into_iter().chain(viewer.previews).chain(faces) {
@@ -1395,6 +1426,15 @@ impl MosaicApp {
             return;
         };
         let id = viewer.id;
+        if self.library.info(id).video {
+            // Still the same video: read again because another file
+            // changed, it goes on from where it was.
+            if viewer.video.is_none() {
+                self.load_video(window, cx);
+            }
+            return;
+        }
+        viewer.video = None;
         let path = self.library.photo(id).path.clone();
         viewer.failed = false;
         // Of the file as it was before.
@@ -1441,23 +1481,28 @@ impl MosaicApp {
         Some((collection, index))
     }
 
-    fn step_viewer(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((collection, index)) = self.viewer_position() else {
-            return;
-        };
+    /// The one before or after the open one. With the photo alone on
+    /// the screen the videos are passed over: one would not play there.
+    fn beside(&self, forward: bool) -> Option<PhotoId> {
+        let (collection, index) = self.viewer_position()?;
         let photos = &self.library.collections[collection].photos;
-        let next = if forward {
-            index + 1
+        let wanted = |id: &&PhotoId| self.show.is_none() || !self.is_video(**id);
+        if forward {
+            photos[index + 1..].iter().find(wanted).copied()
         } else {
-            index.wrapping_sub(1)
-        };
-        if let Some(&id) = photos.get(next) {
+            photos[..index].iter().rfind(wanted).copied()
+        }
+    }
+
+    fn step_viewer(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.beside(forward) {
             self.show_in_viewer(id, window, cx);
         }
     }
 
     fn show_in_viewer(&mut self, id: PhotoId, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_caption(window, cx);
+        self.notice = None;
         let Some(viewer) = &mut self.viewer else {
             return;
         };
@@ -1468,6 +1513,7 @@ impl MosaicApp {
         }
         let pixels = viewer.pixels.take();
         viewer.working = None;
+        viewer.video = None;
         viewer.tool = None;
         viewer.meta = Metadata::default();
         viewer.fit_to_view();
@@ -1572,7 +1618,7 @@ impl Render for MosaicApp {
                 view.enter_show(true, window, cx);
             }))
             .on_action(cx.listener(|view, _: &PlayPause, window, cx| {
-                view.toggle_play(window, cx);
+                view.play_or_pause(window, cx);
             }))
             .on_action(cx.listener(|view, _: &OpenSelected, window, cx| {
                 if view.viewer.is_none()
@@ -1580,7 +1626,7 @@ impl Render for MosaicApp {
                     && let Some(collection) = view.library.position(&key)
                     && let Some(&id) = view.library.collections[collection].photos.get(index)
                 {
-                    view.open_viewer(key, id, window, cx);
+                    view.open_photo(key, id, window, cx);
                 }
             }))
             .on_action(cx.listener(|view, _: &ToggleStar, _, cx| view.toggle_star(cx)))

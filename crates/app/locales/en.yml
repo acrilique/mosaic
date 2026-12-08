@@ -77,6 +77,7 @@ toolbar:
     filters: Filters
     starred_only: Show starred photos only
     faces_only: Show only photos with faces
+    movies_only: Show only movies
     search: Search
     date_range: Filter by date range
     since: Since %{date}
@@ -122,6 +123,7 @@ status:
     unsaved: Edits not saved to the file
     working: Working…
     exporting: Exporting…
+    cutting: Exporting the clip…
     printing: Preparing the pages…
     faces: Scanning for faces… %{done} of %{total}
     faces_paused:
@@ -147,6 +149,7 @@ viewer:
     failed: This picture could not be opened.
     pixels: '%{width} × %{height} pixels'
     taken: Taken %{date}, %{time}
+    duration: '%{length} long'
     saved_in_picasa: Edited and saved in Picasa; the original is kept.
     edits: Edits made in Picasa
     no_edits: None
@@ -512,7 +515,6 @@ movie:
     no_encoder: Creating the movie needs the program ffmpeg, which was not found on this computer. Install it and open the Movie Maker again.
     stop: Stop
     done: The movie was written to %{file} (%{length}).
-    not_in_library: Mosaic does not show videos, so it is not in the library.
     play: Play Movie
 web:
     title: Export as HTML Page
@@ -557,6 +559,7 @@ error:
         one: Tags can only be stored in JPEG files; %{n} picture was left as it was.
         other: Tags can only be stored in JPEG files; %{n} pictures were left as they were.
     desktop: 'Could not set the desktop background: %{error}'
+    open: Your system could not open %{file}. It may have no program for files of this kind.
     movie: 'Could not create the movie: %{error}'
 date:
     long: '%{day} %{month} %{year}'
@@ -578,3 +581,30 @@ size:
     mb: '%{n} MB'
 number:
     decimal: .
+video:
+    title: Movies
+    no_ffmpeg: This library has movies. Mosaic takes their pictures out of them with the program ffmpeg, which is not installed on this computer. Until
+        it is, a movie has no picture among the thumbnails, and no snapshot or clip can be taken out of it. It is played all the same, by your system's
+        player, and everything else works as for a photo. This is not said again.
+    needs_ffmpeg: Mosaic takes the pictures out of movies with the program ffmpeg, which is not installed on this computer. Play needs none.
+    handed_over: Playing %{file} in your system's player…
+    not_alone: A movie is not shown full screen or in a slideshow. Play opens it in your system's player.
+    left_out: '%{file} was left out: it is a movie.'
+    snapshot: Take Snapshot
+    snapshot_taken: Snapshot saved as %{file}
+    export_clip: Export Clip
+    clip_exported: Clip exported as %{file}
+    reset_clip: Reset Start and End
+    no_edits: A movie is played by your system's player. Here the bar under it chooses the picture shown, for a snapshot or the ends of a clip. A movie
+        cannot be edited.
+    play: Play
+    play_hint: Play in your system's player, with its sound
+    start: Start
+    end: End
+    start_hint: Begin the clip at the picture shown
+    end_hint: End the clip at the picture shown
+    clip: Clip %{from} – %{to}
+raw:
+    saved_beside:
+        one: A RAW file cannot be written into. %{n} picture was saved as a JPEG beside it.
+        other: A RAW file cannot be written into. %{n} pictures were saved as JPEGs beside them.

@@ -193,9 +193,16 @@ pub fn save(dir: &Path, file_name: &str) -> ImageResult<bool> {
             ),
         )));
     }
+    let path = dir.join(file_name);
+    if crate::video::is_video(&path) {
+        return Err(crate::render::not_a_picture(&path));
+    }
+    if crate::raw::is_raw(&path) {
+        let caption = image.caption().map(str::to_owned);
+        return save_beside(dir, file_name, &edits, caption.as_deref()).map(|_| true);
+    }
     let recorded = edit_keys(image);
 
-    let path = dir.join(file_name);
     let source = std::fs::read(&path)?;
     let (format, edited) = {
         let reader = ImageReader::new(Cursor::new(&source)).with_guessed_format()?;
@@ -269,6 +276,37 @@ pub fn save(dir: &Path, file_name: &str) -> ImageResult<bool> {
         return Err(e.into());
     }
     Ok(true)
+}
+
+/// Saving a RAW file: nothing can be written into one, so the picture
+/// with its edits is written beside it as a JPEG, under the same name or
+/// the first with a number that is free. The RAW file and its edit list
+/// stay as they are.
+fn save_beside(
+    dir: &Path,
+    file_name: &str,
+    edits: &Edits,
+    caption: Option<&str>,
+) -> ImageResult<PathBuf> {
+    let source = std::fs::read(dir.join(file_name))?;
+    let loaded = crate::raw::load(&source, crate::raw::Want::Full)?;
+    drop(source);
+    let mut picture = loaded.image;
+    picture.apply_orientation(loaded.orientation);
+    let edited = edits.apply(picture).into_rgb8();
+    let mut encoded = Vec::new();
+    JpegEncoder::new_with_quality(&mut encoded, JPEG_QUALITY).encode_image(&edited)?;
+    let encoded = crate::raw::date_jpeg(encoded, loaded.taken);
+    let captioned = crate::metadata::rewrite_jpeg(&encoded, caption, &[])
+        .ok()
+        .flatten();
+    let stem = Path::new(file_name).file_stem().unwrap_or_default();
+    let name = format!("{}.jpg", stem.to_string_lossy());
+    Ok(crate::export::write_new(
+        dir,
+        &name,
+        &captioned.unwrap_or(encoded),
+    )?)
 }
 
 /// Drops the photo's edits. A saved photo gets its original file back; with

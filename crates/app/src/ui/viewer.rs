@@ -66,7 +66,12 @@ impl MosaicApp {
             + STRIP_HEIGHT
             + CAPTION_HEIGHT
             + STATUS_HEIGHT
-            + TRAY_HEIGHT;
+            + TRAY_HEIGHT
+            + if self.viewing_video() {
+                video::BAR_HEIGHT
+            } else {
+                0.
+            };
         let least = 50. + 2. * PICTURE_MARGIN;
         Room {
             width: (width - SIDEBAR_WIDTH - tags).max(least),
@@ -87,12 +92,18 @@ impl MosaicApp {
         self.sync_faces(window, cx);
         let room_width = self.picture_room(window).inside().0;
         let room = self.render_room(window, cx);
+        let panel = if self.viewing_video() {
+            self.render_video_panel(id, cx).into_any_element()
+        } else {
+            self.render_edit_panel(id, cx).into_any_element()
+        };
+        let video_bar = self.render_video_bar(window, cx);
 
         h_flex()
             .flex_1()
             .min_h_0()
             .items_stretch()
-            .child(self.render_edit_panel(id, cx))
+            .child(panel)
             .child(
                 v_flex()
                     .flex_1()
@@ -112,6 +123,7 @@ impl MosaicApp {
                     )
                     .child(self.render_filmstrip(window, cx))
                     .child(room)
+                    .children(video_bar)
                     // Picasa's caption line: click and type, Enter to keep.
                     .child(
                         div()
@@ -148,6 +160,9 @@ impl MosaicApp {
             return div().into_any_element();
         };
         let (id, failed, pixels) = (viewer.id, viewer.failed, viewer.pixels);
+        if viewer.video.as_ref().is_some_and(|video| video.unavailable) {
+            return Self::render_no_picture(cx);
+        }
         let image = viewer.image.clone();
         let shown = viewer.shown_size(room, window.scale_factor());
         let (room_width, room_height) = room.inside();
@@ -222,8 +237,31 @@ impl MosaicApp {
                 .into_owned(),
             );
         }
+        let video = self.viewer.as_ref().and_then(|v| v.video.as_ref());
+        // Of a video the file says its size where nothing else does.
+        let pixels = pixels.or_else(|| video.and_then(|video| video.facts.size));
         if let Some((w, h)) = pixels {
             facts.insert(0, t!("viewer.pixels", width = w, height = h).into_owned());
+        }
+        if let Some(seconds) = video.map(video::Still::seconds).filter(|s| *s > 0.) {
+            let length = video::clock(seconds);
+            facts.insert(0, t!("viewer.duration", length = length).into_owned());
+        }
+        if info.video {
+            return v_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .mt_3()
+                        .font_weight(FontWeight::BOLD)
+                        .truncate()
+                        .child(SharedString::from(photo.file_name.clone())),
+                )
+                .children(
+                    facts
+                        .into_iter()
+                        .map(|fact| div().text_color(color(MUTED)).child(fact)),
+                );
         }
         let people = info.people.clone();
         let tags = info.tags.clone();

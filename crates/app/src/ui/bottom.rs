@@ -22,6 +22,8 @@ impl MosaicApp {
     pub(super) fn render_status(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let text = if let Some(error) = &self.error {
             error.clone()
+        } else if let Some(notice) = self.notice.as_ref().filter(|_| !self.busy) {
+            notice.clone()
         } else if let Some(progress) = &self.create.movie_progress {
             let percent = progress.percent.load(std::sync::atomic::Ordering::Relaxed);
             t!("status.movie", percent = percent).into_owned()
@@ -233,7 +235,10 @@ impl MosaicApp {
             ];
         }
         // A tool places things on the whole picture.
-        let fixed = self.viewer.as_ref().is_none_or(|v| v.tool.is_some());
+        let fixed = self
+            .viewer
+            .as_ref()
+            .is_none_or(|v| v.tool.is_some() || v.video.is_some());
         let zoom = self.zoom(window);
         let whole = self.viewer.as_ref().is_some_and(|v| v.zoom.is_none());
         let actual = zoom.is_some_and(|zoom| (zoom - 1.).abs() < 0.001);
@@ -285,6 +290,8 @@ impl MosaicApp {
     ) -> impl IntoElement {
         let targets = self.targets();
         let none = targets.is_empty();
+        // Picasa turned photos, not videos.
+        let only_videos = !none && targets.iter().all(|&id| self.is_video(id));
         let all_starred = !none && targets.iter().all(|&id| self.library.info(id).starred);
         let tray: Vec<_> = targets
             .iter()
@@ -356,7 +363,7 @@ impl MosaicApp {
                     .large()
                     .icon(gpui_kit::assets::IconName::RotateCcw)
                     .tooltip(tr!("tray.rotate_ccw"))
-                    .disabled(none)
+                    .disabled(none || only_videos)
                     .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
                         view.rotate(3, window, cx);
                     })),
@@ -366,7 +373,7 @@ impl MosaicApp {
                     .large()
                     .icon(gpui_kit::assets::IconName::RotateCw)
                     .tooltip(tr!("tray.rotate_cw"))
-                    .disabled(none)
+                    .disabled(none || only_videos)
                     .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
                         view.rotate(1, window, cx);
                     })),

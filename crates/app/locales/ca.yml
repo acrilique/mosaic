@@ -73,6 +73,7 @@ toolbar:
     filters: Filtres
     starred_only: Mostra només les fotos destacades
     faces_only: Mostra només les fotos amb cares
+    movies_only: Mostra només les pel·lícules
     search: Cerca
     date_range: Filtra per interval de dates
     since: Des del %{date}
@@ -118,6 +119,7 @@ status:
     unsaved: Edicions no desades al fitxer
     working: S'està treballant…
     exporting: S'està exportant…
+    cutting: S'està exportant el clip…
     printing: S'estan preparant les pàgines…
     faces: S'estan cercant cares… %{done} de %{total}
     faces_paused:
@@ -143,6 +145,7 @@ viewer:
     failed: No s'ha pogut obrir aquesta imatge.
     pixels: '%{width} × %{height} píxels'
     taken: Feta el %{date}, %{time}
+    duration: Dura %{length}
     saved_in_picasa: Editada i desada amb el Picasa; se'n conserva l'original.
     edits: Edicions fetes amb el Picasa
     no_edits: Cap
@@ -508,7 +511,6 @@ movie:
     no_encoder: Per crear la pel·lícula cal el programa ffmpeg, que no s'ha trobat en aquest ordinador. Instal·leu-lo i torneu a obrir el creador de pel·lícules.
     stop: Atura
     done: La pel·lícula s'ha desat a %{file} (%{length}).
-    not_in_library: Mosaic no mostra vídeos, de manera que no és a la biblioteca.
     play: Reprodueix la pel·lícula
 web:
     title: Exporta com a pàgina HTML
@@ -553,6 +555,7 @@ error:
         one: Les etiquetes només es poden desar en fitxers JPEG; %{n} foto s'ha deixat com estava.
         other: Les etiquetes només es poden desar en fitxers JPEG; %{n} fotos s'han deixat com estaven.
     desktop: "No s'ha pogut posar el fons de l'escriptori: %{error}"
+    open: El sistema no ha pogut obrir %{file}. Potser no té cap programa per a fitxers d'aquesta mena.
     movie: "No s'ha pogut crear la pel·lícula: %{error}"
 date:
     long: '%{day} %{month} de %{year}'
@@ -575,3 +578,30 @@ size:
     mb: '%{n} MB'
 number:
     decimal: ','
+video:
+    title: Pel·lícules
+    no_ffmpeg: Aquesta biblioteca té pel·lícules. Mosaic en treu les imatges amb el programa ffmpeg, que no està instal·lat en aquest ordinador. Fins que
+        hi sigui, una pel·lícula no té imatge entre les miniatures, i no se'n pot treure cap instantània ni cap clip. Es reprodueix igualment, amb el reproductor
+        del sistema, i tota la resta funciona com amb una foto. Això no es torna a dir.
+    needs_ffmpeg: Mosaic treu les imatges de les pel·lícules amb el programa ffmpeg, que no està instal·lat en aquest ordinador. Per reproduir-les no cal.
+    handed_over: S'està reproduint %{file} amb el reproductor del sistema…
+    not_alone: Una pel·lícula no es mostra a pantalla completa ni en una presentació de diapositives. «Reprodueix» l'obre amb el reproductor del sistema.
+    left_out: "%{file} s'ha deixat fora: és una pel·lícula."
+    snapshot: Fes una instantània
+    snapshot_taken: S'ha desat la instantània com a %{file}
+    export_clip: Exporta el clip
+    clip_exported: S'ha exportat el clip com a %{file}
+    reset_clip: Restableix l'inici i el final
+    no_edits: Una pel·lícula es reprodueix amb el reproductor del sistema. Aquí la barra de sota tria la imatge que es mostra, per a una instantània o per
+        als extrems d'un clip. Una pel·lícula no es pot editar.
+    play: Reprodueix
+    play_hint: Reprodueix amb el reproductor del sistema, amb el so
+    start: Inici
+    end: Final
+    start_hint: Comença el clip a la imatge que es mostra
+    end_hint: Acaba el clip a la imatge que es mostra
+    clip: Clip %{from} – %{to}
+raw:
+    saved_beside:
+        one: En un fitxer RAW no s'hi pot escriure. S'ha desat %{n} foto com a JPEG al seu costat.
+        other: En un fitxer RAW no s'hi pot escriure. S'han desat %{n} fotos com a JPEG al seu costat.

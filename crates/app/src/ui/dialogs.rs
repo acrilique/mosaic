@@ -201,7 +201,7 @@ impl MosaicApp {
             },
             move |view, _, cx| {
                 if let Some((_, path)) = &shown {
-                    view.outside.open(path, cx);
+                    view.open_outside(path, cx);
                 }
             },
         );

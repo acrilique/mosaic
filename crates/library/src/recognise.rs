@@ -405,14 +405,14 @@ pub fn side_wanted(faces: &[Detection], small: (u32, u32)) -> Option<u32> {
 /// larger, if they are small there.
 pub fn embed_all(
     recogniser: &Recogniser,
-    bytes: &[u8],
+    file: detect::File<'_>,
     small: &RgbImage,
     faces: &[Detection],
 ) -> Result<Vec<Option<Embedding>>, ScanError> {
     let larger;
     let picture = match side_wanted(faces, small.dimensions()) {
         Some(side) => {
-            larger = detect::load_at_least(bytes, side)
+            larger = detect::load_at_least(file, side)
                 .map_err(|e| ScanError::Undecodable(e.to_string()))?
                 .0;
             // A file with no more pixels than the detector saw.
@@ -451,7 +451,8 @@ pub fn look(path: &std::path::Path, known: Option<&Scanned>) -> Result<Looked, S
         });
     }
     let bytes = std::fs::read(path).map_err(ScanError::Unreadable)?;
-    let (small, orientation) = detect::load_small(&bytes, detect::INPUT)
+    let file = detect::File::of(path, &bytes);
+    let (small, orientation) = detect::load_small(file, detect::INPUT)
         .map_err(|e| ScanError::Undecodable(e.to_string()))?;
     let scanned = match known {
         Some(known) => known.clone(),
@@ -463,7 +464,7 @@ pub fn look(path: &std::path::Path, known: Option<&Scanned>) -> Result<Looked, S
     let embeddings = if scanned.faces.is_empty() {
         Vec::new()
     } else {
-        embed_all(Recogniser::shared()?, &bytes, &small, &scanned.faces)?
+        embed_all(Recogniser::shared()?, file, &small, &scanned.faces)?
     };
     Ok(Looked {
         scanned,

@@ -71,6 +71,8 @@ pub struct Collection {
 pub struct Filter {
     pub starred: bool,
     pub faces: bool,
+    /// Only videos, as Picasa's "Show only movies".
+    pub movies: bool,
     pub query: String,
     /// Only photos from this day on.
     pub since: Option<NaiveDate>,
@@ -221,10 +223,17 @@ pub struct FaceGroup {
 
 /// Per-photo facts pulled out of the folder's ini and the photo itself
 /// once, so filtering and drawing never have to search them.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "things that are so or not, none of which rules out another"
+)]
 #[derive(Debug, Clone, Default)]
 pub struct PhotoInfo {
     pub starred: bool,
     pub hidden: bool,
+    /// A video: shown and played, never drawn on, edited or looked at
+    /// for faces.
+    pub video: bool,
     pub has_faces: bool,
     /// Those of the ini, then those only found by looking, without the
     /// ignored ones.
@@ -1013,6 +1022,8 @@ impl Library {
     pub fn unscanned(&self) -> Vec<(PathBuf, Stamp, Option<Scanned>)> {
         let photos = self.folders.iter().flat_map(|f| &f.photos);
         photos
+            // A video's file is not read whole for anything.
+            .filter(|p| !mosaic_library::video::is_video(&p.path))
             .filter(|p| self.found.cache.embeddings(p).is_none())
             .map(|p| (p.path.clone(), stamp(p), self.found.cache.get(p).cloned()))
             .collect()
@@ -1201,6 +1212,7 @@ impl Library {
         let info = self.info(id);
         if (self.filter.starred && !info.starred)
             || (self.filter.faces && !info.has_faces)
+            || (self.filter.movies && !info.video)
             || (info.hidden && !self.view.show_hidden)
             || self.filter.since.is_some_and(|day| info.date.date() < day)
         {
@@ -1673,6 +1685,14 @@ fn folder_infos(folder: &Folder, names: &HashMap<String, String>, found: &Found)
             };
             if let Some(image) = by_name.get(&lower_name) {
                 read_record(&mut info, *image, names);
+            }
+            info.video = mosaic_library::video::is_video(&photo.path);
+            if info.video {
+                // Picasa had no edits for a video, and nothing here
+                // could draw them: whatever the ini lists is left there.
+                info.edits = Edits::default();
+                info.redo.clear();
+                info.edit_names.clear();
             }
             add_found(&mut info, photo, found);
             let mut haystack = lower_name.clone();

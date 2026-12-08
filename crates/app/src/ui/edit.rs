@@ -415,6 +415,7 @@ impl Viewer {
             room: Rc::new(Cell::new(Bounds::default())),
             faces: Vec::new(),
             ignored: Vec::new(),
+            video: None,
         }
     }
 
@@ -737,6 +738,10 @@ impl MosaicApp {
         self.error = None;
         for &id in targets {
             let info = self.library.info(id);
+            // No edit is for a video, whatever else is selected with it.
+            if info.video {
+                continue;
+            }
             let (mut filters, mut redo) = (info.edits.filters.clone(), info.redo.clone());
             change(&mut filters, &mut redo);
             // Undo with nothing to undo must not rewrite the ini.
@@ -879,9 +884,15 @@ impl MosaicApp {
         let (targets, held_back): (Vec<PhotoId>, Vec<PhotoId>) = unsaved
             .into_iter()
             .partition(|&id| self.library.info(id).edits.unsupported.is_empty());
+        let raw = targets
+            .iter()
+            .filter(|&&id| mosaic_library::raw::is_raw(&self.library.photo(id).path));
+        let raw = raw.count() as u64;
         self.rewrite_files(&targets, window, cx, |dir, name| {
             save::save(dir, name).map(|_| ()).map_err(|e| e.to_string())
         });
+        // Shown once the saving is over, unless it failed.
+        self.notice = (raw > 0).then(|| i18n::plural("raw.saved_beside", raw));
         if let Some(&id) = held_back.first() {
             let edits: Vec<String> = self
                 .library
@@ -931,6 +942,14 @@ impl MosaicApp {
         }
         self.cancel_tool(window, cx);
         self.end_session(window, cx);
+        // Saving a RAW file writes a new file beside it, which only
+        // looking through the folder again finds.
+        let mut grown: Vec<PathBuf> = targets
+            .iter()
+            .filter(|&&id| mosaic_library::raw::is_raw(&self.library.photo(id).path))
+            .map(|&id| self.library.folders[id.folder].path.clone())
+            .collect();
+        grown.dedup();
         let jobs: Vec<(PathBuf, String)> = targets
             .iter()
             .map(|&id| {
@@ -977,6 +996,9 @@ impl MosaicApp {
                         Some(t!("error.save_photo", file = file, error = error).into_owned());
                 }
                 view.library_changed(cx);
+                if !grown.is_empty() {
+                    view.rescan_now(&grown, window, cx);
+                }
                 // The file under the viewer may be a different one now.
                 if view.viewer.is_some() {
                     view.load_viewer_image(window, cx);

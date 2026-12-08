@@ -24,6 +24,9 @@ pub const FACE_PIXELS: u32 = 160;
 /// a part of the head's own size.
 const FACE_MARGIN: f32 = 0.1;
 
+/// How many seconds into a video the picture that stands for it is.
+const VIDEO_MOMENT: f32 = 1.0;
+
 #[derive(Debug, Clone)]
 pub struct ThumbCache {
     dir: PathBuf,
@@ -68,11 +71,31 @@ impl ThumbCache {
         // Effects are worked out on a picture a few times the thumbnail's
         // size: far quicker than on the whole photo, and still fine enough
         // that sharpening and grain look as they do full size.
-        let working = render::Working::load(&photo.path, self.size * WORKING_FACTOR)?;
+        let working = render::Working::load_quickly(&photo.path, self.size * WORKING_FACTOR)?;
         let img = working.render(edits);
         let thumb = img.thumbnail(self.size, self.size).into_rgb8();
 
         self.keep(path, &thumb)
+    }
+
+    /// The thumbnail of a video: a picture from near its start, which
+    /// only `tools` can read. Safe to call from several threads at once.
+    pub fn get_video(
+        &self,
+        photo: &Photo,
+        tools: &dyn crate::video::Tools,
+    ) -> ImageResult<PathBuf> {
+        let path = self.path_for(photo, &Edits::default());
+        if path.exists() {
+            return Ok(path);
+        }
+        // Not the very first picture, which is black more often than not;
+        // but a video shorter than that has no other.
+        let picture = tools
+            .frame(&photo.path, VIDEO_MOMENT, self.size)
+            .or_else(|_| tools.frame(&photo.path, 0.0, self.size))
+            .map_err(ImageError::IoError)?;
+        self.keep(path, &picture)
     }
 
     fn keep(&self, path: PathBuf, thumb: &image::RgbImage) -> ImageResult<PathBuf> {
@@ -134,7 +157,8 @@ impl ThumbCache {
             reason = "a side in pixels, at most a hundred times the small picture's"
         )]
         let side = (FACE_PIXELS as f32 / part).ceil() as u32;
-        let (picture, orientation) = detect::load_at_least(&bytes, side)?;
+        let file = detect::File::of(&photo.path, &bytes);
+        let (picture, orientation) = detect::load_at_least(file, side)?;
         let face = cut_face(&picture, faces::upright(orientation, rect));
         let face = DynamicImage::ImageRgb8(face);
         let face = match quarter_turns % 4 {

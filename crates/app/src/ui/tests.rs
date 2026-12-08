@@ -29,6 +29,8 @@ pub(super) struct Fixture {
 pub(super) struct Recorded {
     pub printed: Mutex<Vec<(PathBuf, String, Paper)>>,
     pub opened: Mutex<Vec<PathBuf>>,
+    /// As on a computer with nothing to open a file with.
+    pub nothing_opens: std::sync::atomic::AtomicBool,
     /// The pictures the desktop was told to show.
     pub desktops: Mutex<Vec<PathBuf>>,
     /// What telling the desktop gives, when not that it worked.
@@ -37,6 +39,70 @@ pub(super) struct Recorded {
     pub movies: Arc<Mutex<Vec<(mosaic_library::movie::Spec, usize)>>>,
     /// As on a computer without ffmpeg.
     pub no_encoder: std::sync::atomic::AtomicBool,
+    /// Likewise, for showing videos.
+    pub no_video: std::sync::atomic::AtomicBool,
+    /// What was asked of what takes pictures out of videos.
+    pub projected: Arc<Mutex<Vec<Asked>>>,
+}
+
+/// Something asked of the stand-in for ffmpeg about a video.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Asked {
+    Frame(String, f32, u32),
+    Clip(String, f32, f32, PathBuf),
+}
+
+/// How long the stand-in says every video is.
+pub(super) const VIDEO_SECONDS: f32 = 4.;
+
+/// Stands in for ffmpeg reading videos: every video is four seconds of
+/// pictures that get lighter as it goes, 320 by 240.
+struct Projector(Arc<Mutex<Vec<Asked>>>);
+
+/// The picture the stand-in has for a moment: its grey says which.
+pub(super) fn video_shade(at: f32) -> u8 {
+    (at * 50.).round().clamp(0., 250.) as u8
+}
+
+fn video_picture(at: f32, longest: u32) -> RgbImage {
+    let width = longest.min(320);
+    RgbImage::from_pixel(width, width * 3 / 4, Rgb([video_shade(at); 3]))
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+impl mosaic_library::video::Tools for Projector {
+    fn probe(&self, video: &Path) -> std::io::Result<mosaic_library::video::Probe> {
+        // A file that is no video is told apart by its first bytes.
+        if std::fs::read(video)?.starts_with(b"broken") {
+            return Err(std::io::Error::other("not a video"));
+        }
+        Ok(mosaic_library::video::Probe {
+            seconds: VIDEO_SECONDS,
+            size: (320, 240),
+            sound: true,
+        })
+    }
+
+    fn frame(&self, video: &Path, at: f32, longest: u32) -> std::io::Result<RgbImage> {
+        let asked = Asked::Frame(file_name(video), at, longest);
+        self.0.lock().unwrap().push(asked);
+        if at >= VIDEO_SECONDS || std::fs::read(video)?.starts_with(b"broken") {
+            return Err(std::io::Error::other("no picture there"));
+        }
+        Ok(video_picture(at, longest))
+    }
+
+    fn clip(&self, video: &Path, from: f32, to: f32, out: &Path) -> std::io::Result<()> {
+        let asked = Asked::Clip(file_name(video), from, to, out.to_owned());
+        self.0.lock().unwrap().push(asked);
+        std::fs::write(out, b"clip")
+    }
 }
 
 /// Stands in for ffmpeg: counts the frames and writes a file that is no
@@ -103,8 +169,15 @@ impl Outside for Recorded {
         Ok(())
     }
 
-    fn open(&self, path: &Path, _: &mut App) {
+    fn open(&self, path: &Path) -> std::io::Result<()> {
+        if self
+            .nothing_opens
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(std::io::Error::other("nothing opens it"));
+        }
         self.opened.lock().unwrap().push(path.to_owned());
+        Ok(())
     }
 
     fn set_desktop(&self, picture: &Path) -> std::io::Result<()> {
@@ -119,7 +192,16 @@ impl Outside for Recorded {
         let none = self.no_encoder.load(std::sync::atomic::Ordering::Relaxed);
         (!none).then(|| Arc::new(Filming(self.movies.clone())) as _)
     }
+
+    fn video(&self) -> Option<Arc<dyn mosaic_library::video::Tools>> {
+        let none = self.no_video.load(std::sync::atomic::Ordering::Relaxed);
+        (!none).then(|| Arc::new(Projector(self.projected.clone())) as _)
+    }
 }
+
+/// A file of this name beside the photos' folder makes the computer of
+/// the test one without ffmpeg.
+pub(super) const NO_FFMPEG: &str = "no-ffmpeg";
 
 /// A picture with some structure, so thumbnails are easy to tell apart.
 fn picture(width: u32, height: u32, seed: u32) -> RgbImage {
@@ -235,6 +317,13 @@ impl Fixture {
         let exports = dir.join("exports");
         let projects = dir.join("projects");
         let outside = Arc::new(Recorded::default());
+        // The app asks once, when it starts, what the computer has: a
+        // test says beforehand, with a file of this name.
+        if dir.join(NO_FFMPEG).exists() {
+            let relaxed = std::sync::atomic::Ordering::Relaxed;
+            outside.no_video.store(true, relaxed);
+            outside.no_encoder.store(true, relaxed);
+        }
         let shared = outside.clone();
         let opening = cx.update(|cx| {
             gpui_kit::open_window(
@@ -820,21 +909,25 @@ fn save_revert_and_batch_edits() {
 }
 
 impl Fixture {
-    fn type_in(&mut self, field: impl FnOnce(&MosaicApp) -> Entity<InputState>, text: &str) {
+    pub(super) fn type_in(
+        &mut self,
+        field: impl FnOnce(&MosaicApp) -> Entity<InputState>,
+        text: &str,
+    ) {
         use gpui_kit::Focusable as _;
 
         self.update(|view, window, cx| field(view).read(cx).focus_handle(cx).focus(window, cx));
         self.act(|window, cx| window.input(text, cx));
     }
 
-    fn viewed(&mut self) -> Option<String> {
+    pub(super) fn viewed(&mut self) -> Option<String> {
         self.read(|view| {
             let viewer = view.viewer.as_ref()?;
             Some(view.library.photo(viewer.id).file_name.clone())
         })
     }
 
-    fn asks(&mut self) -> bool {
+    pub(super) fn asks(&mut self) -> bool {
         let mut asks = false;
         self.act(|window, _| asks = window.try_find("dialog-ok").is_some());
         asks

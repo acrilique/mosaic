@@ -566,6 +566,15 @@ impl MosaicApp {
             )
     }
 
+    /// Picasa's View and Edit: the first of the selection, here. For a
+    /// video this is the way to its pictures, since a double click
+    /// plays it.
+    pub(super) fn view_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((key, &id)) = self.selection_key().zip(self.selected.first()) {
+            self.open_viewer(key, id, window, cx);
+        }
+    }
+
     /// The menu of a right click on a photo.
     fn photo_menu(
         menu: PopupMenu,
@@ -581,11 +590,7 @@ impl MosaicApp {
             };
             (app.library.album_list(), in_album)
         };
-        let menu = menu.item(menu_item(view, tr!("menu.open"), |view, window, cx| {
-            if let Some((key, &id)) = view.selection_key().zip(view.selected.first()) {
-                view.open_viewer(key, id, window, cx);
-            }
-        }));
+        let menu = menu.item(menu_item(view, tr!("menu.open"), Self::view_selected));
         Self::photo_items(menu, view, &albums, in_album.as_deref(), true, window, cx)
             .separator()
             .item(menu_item(
@@ -652,6 +657,17 @@ impl MosaicApp {
                     .selected(filter.faces)
                     .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
                         view.change_filter(cx, |filter| filter.faces = !filter.faces);
+                    })),
+            )
+            .child(
+                Button::new("filter-movies")
+                    .small()
+                    .when(filter.movies, ButtonVariants::primary)
+                    .icon(Glyph::Film)
+                    .tooltip(tr!("toolbar.movies_only"))
+                    .selected(filter.movies)
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        view.change_filter(cx, |filter| filter.movies = !filter.movies);
                     })),
             )
             .child(div().w(px(1.)).h(px(22.)).mx_1().bg(color(BORDER)))
@@ -1151,7 +1167,7 @@ impl MosaicApp {
             .children(ids.into_iter().enumerate().map(|(column, id)| {
                 let selected = self.selected.contains(&id);
                 let info = self.library.info(id);
-                let (starred, hidden) = (info.starred, info.hidden);
+                let (starred, hidden, video) = (info.starred, info.hidden, info.video);
                 let picture = self.thumb_element(id, self.thumb_size, self.thumb_size, window, cx);
                 let photo = start + column;
                 let view = view.clone();
@@ -1192,6 +1208,21 @@ impl MosaicApp {
                                     Icon::new(Glyph::EyeOff).small().text_color(color(TEXT)),
                                 ))
                             })
+                            // Picasa's mark of a movie among the photos.
+                            .when(video, |frame| {
+                                frame.child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(5.))
+                                        .left(px(5.))
+                                        .p(px(2.))
+                                        .rounded(px(3.))
+                                        .bg(gpui_kit::rgba(0x000000a0))
+                                        .child(
+                                            Icon::new(Glyph::Film).small().text_color(color(PANEL)),
+                                        ),
+                                )
+                            })
                             .when(starred, |frame| {
                                 frame.child(
                                     div().absolute().bottom(px(5.)).right(px(5.)).child(
@@ -1230,11 +1261,17 @@ impl MosaicApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let photo = self.library.photo(id);
-        let edits = &self.library.info(id).edits;
+        let info = self.library.info(id);
+        let (edits, video) = (&info.edits, info.video);
         let stand_in = || {
             let (w, h) = fit(4., 3., max_width, max_height);
             div().w(px(w)).h(px(h)).bg(color(CHROME))
         };
+        // A video whose pictures cannot be read here is no failure of
+        // the file's: it has a plain dark frame, and its mark.
+        if video && self.video.is_none() {
+            return stand_in().bg(color(TEXT)).into_any_element();
+        }
         match self.thumbs.get(photo, edits, window, cx) {
             Thumb::Ready(image) => {
                 let pixels = image.size(0);

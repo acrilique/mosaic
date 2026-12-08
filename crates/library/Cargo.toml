@@ -7,7 +7,9 @@ edition.workspace = true
 [dependencies]
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "bmp", "tiff", "webp"] }
 kamadak-exif = "0.6"
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+# With `clock`: a video says when it was made in universal time, and
+# photos are dated by the camera's own clock.
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 picasa-format = { path = "../picasa-format" }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 ttf-parser = "0.25"
@@ -22,12 +24,25 @@ jpeg-decoder = { version = "0.3.2", default-features = false }
 # `transformers`, which is for language models.
 tract-onnx = { version = "0.23.11", default-features = false }
 
+# Develops the sensor data of camera RAW files, for the cameras whose own
+# picture inside the file is smaller than the sensor's. Under the LGPL,
+# unlike the rest: optional, for a build that must do without it and
+# shows the camera's picture only.
+rawler = { version = "0.8.0", optional = true }
+
+[features]
+default = ["raw-develop"]
+raw-develop = ["dep:rawler"]
+# The made-up files of this crate's tests, for the app's.
+test-support = []
+
 [build-dependencies]
 # Already built for other crates of the tree; here to check that the
 # network the build fetches is the published one.
 sha2 = "0.11"
 
 [dev-dependencies]
+mosaic-library = { path = ".", default-features = false, features = ["test-support"] }
 # To check that the networks built in are the published ones.
 sha2 = "0.11"
 

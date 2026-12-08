@@ -10,7 +10,9 @@ library previously managed by Picasa.
 
 - `crates/library` (`mosaic-library`): finds photo folders and watches them,
   renders photos with camera orientation plus the edits Picasa recorded for
-  them, saves edits into the files the way Picasa did, writes captions and
+  them, reads the RAW files of cameras, lists videos and says what their
+  files say of them, saves edits into the files the way Picasa did, writes
+  captions and
   tags into them, moves, renames and deletes them along with what the ini
   says of them, exports copies of them, lays them out on pages to print,
   makes posters, collages, movies and web pages of them, looks for faces in
@@ -42,6 +44,16 @@ either put it in `crates/library/models/` under that name or give its path:
 The build says the same when it cannot fetch the file. Nothing is fetched
 when the program runs: the file is inside it.
 
+What develops the sensor data of RAW files, the crate
+[rawler](https://crates.io/crates/rawler), is under the LGPL 2.1, unlike
+everything else Mosaic is built from. It is a feature of the build,
+`raw-develop`, which is on unless it is left out:
+
+    cargo build --release -p mosaic --no-default-features
+
+Without it RAW files are still shown, from the picture the camera put
+inside each (see RAW files, below), and never larger than that.
+
 ## Running
 
     cargo run --release -p mosaic                    # remembers folders added with "Add Folder…"
@@ -49,14 +61,16 @@ when the program runs: the file is inside it.
 
 Starring, rotating, editing, hiding, albums and the names of people write
 to the folder's `.picasa.ini`, as Picasa did. Photos themselves are only modified by File >
-Save, by a caption or a tag, and by moving, renaming or deleting them.
+Save, by a caption or a tag, and by moving, renaming or deleting them. A
+RAW file and a video are never written into, by anything.
 Thumbnails, the index, the faces found in the photos with what each looks
 like and which look alike, and the pages of the last print go to the user
 cache directory (`~/.cache/mosaic` on Linux); which folders are shown, the
 settings, the lists of albums and of people, the faces to ignore, what
 you said a face is not and the picture that is the desktop's background to
 the configuration directory (`~/.config/mosaic`). What the Create menu
-makes goes to `Mosaic` in your Pictures folder (see Creating, below).
+makes goes to `Mosaic` in your Pictures folder (see Creating, below), and
+so do the pictures and the clips taken out of videos.
 
 ## Organising
 
@@ -89,8 +103,8 @@ makes goes to `Mosaic` in your Pictures folder (see Creating, below).
 - Captions and tags: the line under an open photo is its caption (Enter
   keeps it), and View > Tags (Ctrl+T) shows the tags of the selection and a
   field to add one. Both are written into the JPEG as IPTC, where Picasa put
-  them and reads them from. Other formats get their caption in the ini, as
-  in Picasa, and cannot be tagged.
+  them and reads them from. Other formats, RAW files and videos among them,
+  get their caption in the ini, as in Picasa, and cannot be tagged.
 - Files: File > Rename (F2) renames one photo, or numbers several (`Name`,
   `Name-1`, `Name-2`…), optionally with the date and the size in pixels.
   Dragging photos onto a folder moves them there, and File > Move to New
@@ -106,7 +120,9 @@ makes goes to `Mosaic` in your Pictures folder (see Creating, below).
   between the flat list and the tree, and sorts the flat list by creation
   date, recent changes, size or name. Folder > Sort By orders the photos.
   The slider beside the filters leaves out photos older than a date, and
-  the search also looks through tags and the names of people.
+  the search also looks through tags and the names of people. The three
+  buttons beside "Filters" show only the starred, only the photos with
+  faces, and only the movies, as Picasa's did.
 
 What was found is remembered in an index, so the library is shown at once
 on the next start (50,000 photos: well under a tenth of a second) and the
@@ -290,6 +306,104 @@ Double-click a photo to open it.
   pointer moves also set how long each photo stays (1 to 20 seconds),
   which is remembered.
 
+## RAW files
+
+The files cameras write of what their sensor saw, before making a picture
+of it, are listed with the photos: Picasa's own list (CR2 and CRW, NEF and
+NRW, ARW, SRF and SR2, DNG, ORF, RAF, RW2 and RAW, PEF, MRW, DCR and KDC,
+3FR, X3F) and CR3, SRW, ERF, MEF, MOS, RWL and IIQ, which came after it.
+They have thumbnails, the date they were taken and the way up the camera
+was held; they open, zoom and play in slideshows, are starred, captioned,
+put in albums, looked at for faces, moved, renamed, deleted, exported,
+printed and used by the Create menu like any photo. One with a JPEG of the
+same name beside it is one photo and the JPEG is another, as in Picasa.
+
+- Where the picture comes from. Nearly every RAW file holds the picture
+  the camera itself made, as a JPEG for its own screen. Mosaic shows that
+  one wherever it has the pixels asked for: for the thumbnails and the
+  face scan whenever it is at least 480 pixels on its longer side (the
+  first digital cameras left one the size of a stamp), and for the open
+  photo, a save, an export or a print
+  when it is as large as the sensor's picture (within a tenth), which it
+  is in the files of most Canon, Nikon, Pentax and Samsung cameras and in
+  many DNGs. It looks exactly as the camera's own JPEG would, lens
+  corrections included, and takes a few hundredths of a second to read.
+- Where it has not the pixels (many Sony, Panasonic, Olympus and Fuji
+  cameras keep a picture of about two megapixels; a telephone's DNG often
+  keeps none), the sensor's data is developed, by
+  [rawler](https://crates.io/crates/rawler): two or three tenths of a
+  second for the 3 to 8 megapixel files it was tried on, and more in
+  proportion for larger ones. The result is then
+  given the tones and colours of the camera's small picture (each of red,
+  green and blue gets the curve that makes its values as often dark and as
+  often light as they are there) and cut to its shape, so that a photo
+  does not change its look, or its edges, between its thumbnail and its
+  full size.
+- What to expect of a developed picture: the camera's brightness, contrast
+  and colour as a whole, since they are taken from its own picture. Not
+  what a camera does in places: no correction of the lens (distortion and
+  dark corners stay, which matters most for small cameras with zooms), no
+  noise reduction, plainer sharpening, and highlights the camera recovered
+  may be burnt out. A file with no picture of the camera's is developed
+  plainly, and comes out darker and flatter than a camera would show it.
+  A camera too new for rawler is shown from its own picture only.
+- Edits are recorded in the ini like any photo's and drawn on the picture
+  above. File > Save cannot write them into the RAW file: it writes the
+  picture with its edits as a JPEG beside it, under the same name
+  (`IMG_0001.jpg`, or `IMG_0001-1.jpg` if that is taken), with the date it
+  was taken and its caption, and says so. The RAW file, its edit list and
+  its place stay as they were. An export always writes a JPEG.
+
+To see what is found in some RAW files, where each picture would come from
+and how long it takes (nothing is written beside them):
+
+    cargo run --release -p mosaic-library --example raw -- /some/dir FILE...
+
+## Movies
+
+Videos (AVI, MPG, WMV, ASF, MOV, MP4, M4V, 3GP, MKV, MTS, WebM) are listed
+among the photos, each with a small film in the corner of its thumbnail,
+and are starred, captioned, put in albums, hidden, moved, renamed and
+deleted like photos. A video is dated by what its file says (MOV, MP4, 3GP
+and AVI are read for it, with their length and size), or else by when the
+file last changed.
+
+- Double-click one, or press Enter on it, to play it. Mosaic does not play
+  videos itself: it hands the file to the player your system has for it,
+  which has the sound, and the status bar says so. If the system has
+  nothing to open it with, or what it has fails, the status bar says that
+  instead.
+- A video opens in Mosaic like a photo from its menu (right click, View
+  and Edit), and with the arrows or the filmstrip from the photo beside
+  it. There it is one picture at a time. Under the picture is a bar with
+  Play (also the space bar), which again hands it to the system's player;
+  the place in the video, which is dragged to choose the picture shown;
+  and the time. At its right are Picasa's Start and End, which mark the
+  ends of a clip at the picture shown. On the left, where a photo has its
+  edits, are Take Snapshot (the picture shown is written, whole, as a
+  JPEG into `Captured Videos`), Export Clip (the part between Start and
+  End is written into `Exported Videos`, as a video of the same kind, not
+  coded again) and Reset Start and End. Both folders are in `Mosaic` in
+  your Pictures folder and join the library, as Picasa's were under
+  Projects.
+- A slideshow leaves videos out, as everything else that shows pictures
+  does: it goes from the photo before one to the photo after it, and one
+  begun at a video begins with the next photo. Full screen (F11) on a
+  video does nothing but say so.
+- Mosaic has nothing in it that reads video: the pictures (the thumbnail,
+  the one shown, a snapshot) and the clips come from the program
+  `ffmpeg`, if it is installed and on the PATH, the same that writes the
+  Movie Maker's movies. On a computer without it a video is still played,
+  since that needs only the system's player, and the library works as
+  before: a video has a plain dark thumbnail with its mark, and opened in
+  Mosaic it has no picture, says why, and has Play. This is said once, in
+  a dialog, the first time there is a video and no ffmpeg.
+- No edit applies to a video, as in Picasa, and nothing looks for faces in
+  one. Whatever draws pictures leaves videos out and says so: Print, the
+  contact sheet, Picture Collage, the Movie Maker, Export as HTML Page,
+  Make a Poster and Set as Desktop. Export copies a video as it is. Add to
+  Screensaver puts it in the album and not in the folder of copies.
+
 ## Exporting and printing
 
 Both work on the selected photos, or the open one, as they look with their
@@ -307,7 +421,8 @@ beside the slideshow's.
   line of text in the bottom right corner as a watermark. A photo for which
   none of that changes anything is copied byte for byte; any other is
   written as a JPEG, with the EXIF, the caption and the tags of the
-  original. A file already there is never replaced: the new one gets a
+  original. A RAW file is always written as a JPEG, and a video is always
+  copied as it is. A file already there is never replaced: the new one gets a
   number (`name-1.jpg`). Photos with edits Mosaic cannot draw are left out,
   and listed when the export ends. The place and the settings are
   remembered.
@@ -402,7 +517,8 @@ fetched.
   slide" and the cross that removes a slide, then the film strip, where
   slides are dragged into another order. A movie begins with a slide that
   says what it is of and from when. Create Movie writes an MP4 into
-  `Movies`. Close and Escape ask first, as in the collage, if anything was
+  `Movies`; the folder joins the library, and the movie is shown there
+  like any other video. Close and Escape ask first, as in the collage, if anything was
   done to the movie.
 
   Mosaic draws every frame itself but has nothing in it that writes video:
@@ -645,9 +761,8 @@ integers where Picasa used integers. What differs, knowingly:
   Writing it needs `ffmpeg`, which Mosaic does not come with: a video
   encoder in pure Rust would have been AV1, far slower and played by
   fewer things, and the others need a C compiler to build.
-- Mosaic knows nothing of videos: a movie is made of photos only, and the
-  finished movie is not shown in the library. It is opened with the
-  system's player from the dialog that says it is done.
+- A movie is made of photos only: a video among those selected is left
+  out, where Picasa's Movie Maker took video clips too.
 - The Movie Maker has no drafts (Close asks, as in the collage) and no
   Edit Movie, no full screen preview, no YouTube, and the preview has no
   sound. Six transitions are
@@ -657,6 +772,55 @@ integers where Picasa used integers. What differs, knowingly:
   text too long for the frame could not be found out: here it is broken
   into lines between words first, and only then made smaller. The first
   slide has the title and the date of the first photo as one text.
+- A video is not played inside Mosaic, where Picasa played it in its own
+  window, through the codecs Windows had. A double click hands it to the
+  system's player. Mosaic could only have shown its pictures, asked of
+  ffmpeg one after the other, without the sound: ffmpeg has no way to
+  give a window its sound, and what plays sound from Rust needs a library
+  of the system to be built against. What is shown of a video here is a
+  picture of the moment its bar is at, 1920 pixels on the longer side at
+  most; dragging the bar fetches the picture of where it comes to rest,
+  which can take up to half a second.
+- Because of that a video is not in a slideshow and has no full screen,
+  where Picasa's slideshows played the videos among the photos.
+- Without ffmpeg there is no picture of a video at all, where Picasa
+  needed nothing installed for the formats Windows knew.
+- A video is shown whole and cannot be zoomed, turned or seen with its
+  faces framed.
+- Start and End are kept while the video is open and no longer, and
+  nothing plays the part between them to be seen; Picasa
+  kept them with the video, and had Undo and Redo for them. Export Clip
+  copies the picture and the sound as they are, so the clip begins at the
+  nearest picture the video can be cut at, which may be up to a second or
+  two from Start. There is no Upload to YouTube.
+- That snapshots went to `Captured Videos` and where the film mark sat on
+  a thumbnail are from memory; that clips went to `Exported Videos`, the
+  Start and End buttons at the lower right and Take Snapshot at the upper
+  left are from Picasa's help ("Trimming a video clip").
+- Picasa's Export had a choice for movies (the whole movie, or its first
+  picture); here a video is always copied whole.
+- What the date of a video is in Picasa is not known. Here it is the
+  time the file says it was made, which cameras write in universal time
+  and some write in their own: such a video is filed some hours off.
+  MKV, WMV, ASF and MPG files are not read for it at all.
+- A RAW file's picture is the camera's own where that is large enough, and
+  otherwise one developed here and matched to it (see RAW files). Picasa
+  developed every RAW file itself, with its own decoder, and its pictures
+  were known for not looking like the cameras'. Neither looks like
+  Picasa's.
+- File > Save on a RAW file writes a JPEG beside it and leaves the RAW
+  file where it is, as Picasa's Save a Copy did. Picasa's own Save,
+  according to its help, made the JPEG and moved the original to
+  `.picasaoriginals` like any other; what it called the JPEG, and what it
+  wrote in the two inis, could not be found out, so that is not imitated:
+  a RAW file is never moved by a save here, and stays listed as edited.
+  Saved twice, there are two JPEGs.
+- A JPEG made from a RAW file has the date it was taken and its caption,
+  and nothing else of what the camera recorded (lens, exposure, place).
+- Faces are found in the camera's own picture and framed on the one
+  shown. Where that one is developed, a few pixels of the sensor's edge
+  that the camera left out can put a frame that much off.
+- HEIC, HEIF and AVIF files, which Picasa never had, are not read.
 - The pages of Export as HTML Page are this program's own: what Picasa's
   templates looked like, beyond one or two pages on grey, black or white,
   is not known. Of its XML only the `itemName` of each picture and the

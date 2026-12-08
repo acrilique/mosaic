@@ -40,12 +40,17 @@ const MAX_COPIES: u16 = 99;
 pub trait Outside: Send + Sync {
     fn printers(&self) -> Printers;
     fn print(&self, pdf: &Path, printer: &str, paper: Paper, title: &str) -> io::Result<()>;
-    /// Opens a file or a folder with what the system uses for it.
-    fn open(&self, path: &Path, cx: &mut App);
+    /// Opens a file or a folder with what the system uses for it: a
+    /// video with its player. May take a few seconds, and is called off
+    /// the window's thread.
+    fn open(&self, path: &Path) -> io::Result<()>;
     /// Makes a picture the background of the desktop.
     fn set_desktop(&self, picture: &Path) -> io::Result<()>;
     /// What can write a movie as a video file, if the computer has it.
     fn movie_encoder(&self) -> Option<Arc<dyn mosaic_library::movie::Encoder>>;
+    /// What can take a picture or a clip out of a video, if the
+    /// computer has it.
+    fn video(&self) -> Option<Arc<dyn mosaic_library::video::Tools>>;
 }
 
 pub struct System;
@@ -59,8 +64,8 @@ impl Outside for System {
         print::send(pdf, printer, paper, title)
     }
 
-    fn open(&self, path: &Path, cx: &mut App) {
-        cx.open_with_system(path);
+    fn open(&self, path: &Path) -> io::Result<()> {
+        mosaic_library::open::open(path)
     }
 
     fn set_desktop(&self, picture: &Path) -> io::Result<()> {
@@ -70,6 +75,11 @@ impl Outside for System {
     fn movie_encoder(&self) -> Option<Arc<dyn mosaic_library::movie::Encoder>> {
         // Whichever ffmpeg the PATH leads to; none comes with the app.
         let found = mosaic_library::movie::Ffmpeg::find(Path::new("ffmpeg"))?;
+        Some(Arc::new(found))
+    }
+
+    fn video(&self) -> Option<Arc<dyn mosaic_library::video::Tools>> {
+        let found = mosaic_library::video::Ffmpeg::find(Path::new("ffmpeg"))?;
         Some(Arc::new(found))
     }
 }
@@ -596,6 +606,30 @@ impl MosaicApp {
         .detach();
     }
 
+    /// Hands a file or a folder to the system, and says so when the
+    /// system had nothing to open it with.
+    pub(super) fn open_outside(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let outside = self.outside.clone();
+        let path = path.to_owned();
+        cx.spawn(async move |view, cx| {
+            let asked = path.clone();
+            let opened = cx
+                .background_spawn(async move { outside.open(&asked) })
+                .await;
+            if opened.is_err() {
+                view.update(cx, |view, cx| {
+                    let file = path.file_name().unwrap_or(path.as_os_str());
+                    let file = file.to_string_lossy();
+                    view.notice = None;
+                    view.error = Some(t!("error.open", file = file).into_owned());
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
     fn report_print(
         &mut self,
         pdf: &Path,
@@ -608,7 +642,7 @@ impl MosaicApp {
         let first = if let Some(printer) = &job.printer {
             t!("print.sent", pages = pages, printer = printer)
         } else {
-            self.outside.open(pdf, cx);
+            self.open_outside(pdf, cx);
             t!("print.opened", pages = pages)
         };
         let mut lines = vec![first.into_owned()];

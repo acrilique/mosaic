@@ -623,7 +623,7 @@ fn pick_codec(encoders: &str) -> Option<&'static str> {
 }
 
 /// Reads "Duration: 00:03:25.48" out of what ffmpeg says of a file.
-fn parse_duration(said: &str) -> Option<f32> {
+pub(crate) fn parse_duration(said: &str) -> Option<f32> {
     let (_, rest) = said.split_once("Duration: ")?;
     let clock = rest.split([',', ' ', '\n']).next()?;
     let mut parts = clock.split(':');

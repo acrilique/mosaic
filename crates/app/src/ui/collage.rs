@@ -800,7 +800,7 @@ impl CollageScreen {
         };
         let empty = self.collage.pieces.is_empty();
         v_flex()
-            .w(px(SIDEBAR_WIDTH))
+            .w(px(create::PANEL_WIDTH))
             .flex_shrink_0()
             .p_2()
             .gap_2()
@@ -937,7 +937,7 @@ impl CollageScreen {
     fn render_page(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         // As large as the window has room for, in the page's shape.
         let viewport = window.viewport_size();
-        let room_width = f32::from(viewport.width) - SIDEBAR_WIDTH - 2. * MARGIN;
+        let room_width = f32::from(viewport.width) - create::PANEL_WIDTH - 2. * MARGIN;
         let room_height = f32::from(viewport.height) - BAR_HEIGHT - STATUS_HEIGHT - 2. * MARGIN;
         let page = self.collage.page();
         let height = room_height.min(room_width / page).max(40.);

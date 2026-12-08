@@ -445,6 +445,9 @@ pub struct Settings {
     pub export: ExportSettings,
     pub print: PrintSettings,
     pub create: CreateSettings,
+    /// It was said once that this computer has nothing to show videos
+    /// with, and is not said again.
+    pub told_of_ffmpeg: bool,
 }
 
 /// The display times Picasa's slideshow offered.
@@ -463,6 +466,7 @@ impl Default for Settings {
             export: ExportSettings::default(),
             print: PrintSettings::default(),
             create: CreateSettings::default(),
+            told_of_ffmpeg: false,
         }
     }
 }
@@ -561,6 +565,7 @@ impl Settings {
                     .map(str::to_owned),
             },
             create: CreateSettings::load(&doc),
+            told_of_ffmpeg: on("told_of_ffmpeg"),
         }
     }
 
@@ -581,6 +586,7 @@ impl Settings {
         section.set("tags", yes_no(self.tags_panel));
         section.set("people", yes_no(self.people_panel));
         section.set("faces", yes_no(self.face_boxes));
+        section.set("told_of_ffmpeg", yes_no(self.told_of_ffmpeg));
         let section = doc.section_or_insert(FACES);
         section.set("detect", yes_no(self.face_detection));
         section.set("group", &format!("{:.2}", self.alike.group));
@@ -1143,6 +1149,7 @@ mod tests {
                     ..movie::Settings::default()
                 },
             },
+            told_of_ffmpeg: true,
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), settings);

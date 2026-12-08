@@ -996,7 +996,7 @@ impl MovieScreen {
         let no_encoder = matches!(self.encoder, Found::Nothing);
         let ready = self.job().is_some();
         v_flex()
-            .w(px(SIDEBAR_WIDTH))
+            .w(px(create::PANEL_WIDTH))
             .flex_shrink_0()
             .p_2()
             .gap_2()
@@ -1174,7 +1174,7 @@ impl MovieScreen {
 
     fn render_slide(&self, window: &Window) -> impl IntoElement + use<> {
         let viewport = window.viewport_size();
-        let room_width = f32::from(viewport.width) - SIDEBAR_WIDTH - 32.;
+        let room_width = f32::from(viewport.width) - create::PANEL_WIDTH - 32.;
         let room_height =
             f32::from(viewport.height) - BAR_HEIGHT - STRIP_HEIGHT - STATUS_HEIGHT - 32.;
         let (width, height) = self.movie.settings.size;
@@ -1329,12 +1329,13 @@ impl MosaicApp {
         let file = report.path.display();
         let length = clock(report.seconds);
         let mut lines = vec![t!("movie.done", file = file, length = length).into_owned()];
-        lines.push(t!("movie.not_in_library").into_owned());
         for (path, error) in &report.failed {
             let file = path.file_name().unwrap_or_default().to_string_lossy();
             lines.push(t!("error.file", file = file, error = error).into_owned());
         }
         let shown = Some((tr!("movie.play"), report.path.clone()));
+        // Among the photos like any other video, as Picasa's were.
+        self.show_made(&report.path, window, cx);
         self.report_dialog(tr!("movie.title"), lines, shown, window, cx);
     }
 

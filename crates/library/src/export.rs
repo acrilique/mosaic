@@ -297,11 +297,19 @@ pub(crate) fn draw(
         return Err(Failure::Unsupported(edits.unsupported));
     }
     let path = dir.join(file_name);
+    if crate::video::is_video(&path) {
+        return Err(crate::render::not_a_picture(&path).into());
+    }
+    let raw = crate::raw::is_raw(&path);
     let fits = |size: (u32, u32)| match options.size {
         Size::Original => true,
         Size::LongestSide(longest) => size.0.max(size.1) <= longest,
     };
-    if edits.is_identity() && options.quality == Quality::Automatic && options.watermark().is_none()
+    // A RAW file is always drawn: what an export is for cannot show one.
+    if !raw
+        && edits.is_identity()
+        && options.quality == Quality::Automatic
+        && options.watermark().is_none()
     {
         let reader = ImageReader::open(&path)?.with_guessed_format()?;
         let format = reader.format();
@@ -311,7 +319,15 @@ pub(crate) fn draw(
     }
 
     let source = std::fs::read(&path)?;
-    let (format, img) = decode_oriented(&source)?;
+    let (format, img, taken) = if raw {
+        let loaded = crate::raw::load(&source, crate::raw::Want::Full)?;
+        let mut img = loaded.image;
+        img.apply_orientation(loaded.orientation);
+        (None, img, loaded.taken)
+    } else {
+        let (format, img) = decode_oriented(&source)?;
+        (format, img, None)
+    };
     let mut rgb = opaque(shrink(edits.apply(img), options.size));
     if let Some(text) = options.watermark() {
         crate::text::watermark(&mut rgb, text);
@@ -325,6 +341,7 @@ pub(crate) fn draw(
         carry_metadata(&source, &encoded, size)
     } else {
         let caption = image.as_ref().and_then(picasa_format::ImageMeta::caption);
+        let encoded = crate::raw::date_jpeg(encoded, taken);
         let captioned = crate::metadata::rewrite_jpeg(&encoded, caption, &[])
             .ok()
             .flatten();
@@ -352,7 +369,14 @@ pub fn export(
     if same_folder(dir, to) {
         return Err(own_folder(to).into());
     }
-    let (bytes, format) = match draw(dir, file_name, options, |_| true)? {
+    // A video goes as it is, whatever is asked of the pictures: none of
+    // it means anything for one.
+    let drawn = if crate::video::is_video(&dir.join(file_name)) {
+        Drawn::Same(None)
+    } else {
+        draw(dir, file_name, options, |_| true)?
+    };
+    let (bytes, format) = match drawn {
         Drawn::Same(_) => {
             let (mut file, new) = create_new(to, file_name)?;
             let copied = std::fs::File::open(dir.join(file_name))

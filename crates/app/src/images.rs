@@ -54,6 +54,9 @@ enum Wanted {
 
 pub struct ThumbStore {
     cache: ThumbCache,
+    /// What reads a picture out of a video; without it videos have no
+    /// thumbnail.
+    video: Option<Arc<dyn mosaic_library::video::Tools>>,
     /// Keyed by the thumbnail's cache path, unique per photo version and edits.
     slots: HashMap<PathBuf, Slot>,
     queue: Vec<Request>,
@@ -63,9 +66,10 @@ pub struct ThumbStore {
 }
 
 impl ThumbStore {
-    pub fn new(cache_dir: PathBuf) -> Self {
+    pub fn new(cache_dir: PathBuf, video: Option<Arc<dyn mosaic_library::video::Tools>>) -> Self {
         ThumbStore {
             cache: ThumbCache::new(cache_dir, THUMB_PIXELS),
+            video,
             slots: HashMap::new(),
             queue: Vec::new(),
             running: 0,
@@ -144,13 +148,18 @@ impl ThumbStore {
             };
             self.running += 1;
             let cache = self.cache.clone();
+            let video = self.video.clone();
             cx.spawn_in(window, async move |view, cx| {
                 let key = request.key;
                 let loaded = cx
                     .background_spawn(async move {
-                        let path = match &request.wanted {
-                            Wanted::Photo(edits) => cache.get(&request.photo, edits)?,
-                            Wanted::Face(rect, turns) => {
+                        let moving = mosaic_library::video::is_video(&request.photo.path);
+                        let path = match (&request.wanted, &video) {
+                            (Wanted::Photo(_), Some(video)) if moving => {
+                                cache.get_video(&request.photo, &**video)?
+                            }
+                            (Wanted::Photo(edits), _) => cache.get(&request.photo, edits)?,
+                            (Wanted::Face(rect, turns), _) => {
                                 cache.face(&request.photo, *rect, *turns)?
                             }
                         };

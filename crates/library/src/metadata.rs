@@ -23,6 +23,14 @@ pub struct Metadata {
 }
 
 pub fn read(path: &Path) -> io::Result<Metadata> {
+    if crate::video::is_video(path) {
+        return crate::video::metadata(path);
+    }
+    // By its name: most of these are TIFF files to look at, and what a
+    // TIFF reader finds first in them is a thumbnail's directory.
+    if crate::raw::is_raw(path) {
+        return crate::raw::metadata(path);
+    }
     let mut file = BufReader::new(File::open(path)?);
     let mut start = [0u8; 2];
     if file.read_exact(&mut start).is_err() {

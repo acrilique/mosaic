@@ -47,6 +47,9 @@ const SCREENSAVER_ALBUM: &str = "Screensaver";
 const PROOF_PIXELS: u32 = 480;
 const CLIP_PIXELS: u32 = 120;
 pub(super) const CLIP_SIZE: f32 = 60.;
+/// The settings beside what is made: wider than the library's list, for
+/// rows of controls whose labels are longer in other languages.
+pub(super) const PANEL_WIDTH: f32 = 280.;
 
 /// What is being made on a screen of its own.
 pub(super) enum Screen {
@@ -466,6 +469,7 @@ impl MosaicApp {
     /// that have an edit that is not drawn here, and what to say of
     /// each of these.
     pub(super) fn drawable(&self, targets: &[PhotoId]) -> (Vec<print::Photo>, Vec<String>) {
+        let (targets, videos) = self.without_videos(targets);
         let (drawn, held_back): (Vec<PhotoId>, Vec<PhotoId>) = targets
             .iter()
             .partition(|&&id| self.library.info(id).edits.unsupported.is_empty());
@@ -479,6 +483,7 @@ impl MosaicApp {
                     &Failure::Unsupported(unsupported),
                 )
             })
+            .chain(videos)
             .collect();
         (photos, held_back)
     }
@@ -655,10 +660,22 @@ impl MosaicApp {
         }
     }
 
+    /// Like [`Self::one_target`], for what is made of a picture: of a
+    /// video it says why not.
+    fn one_picture(&mut self, cx: &mut Context<Self>) -> Option<PhotoId> {
+        let id = self.one_target()?;
+        if self.is_video(id) {
+            self.error = self.without_videos(&[id]).1.pop();
+            cx.notify();
+            return None;
+        }
+        Some(id)
+    }
+
     /// Picasa's Set as Desktop, which asks first: it changes something
     /// outside the app.
     pub(super) fn desktop_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.one_target() else {
+        let Some(id) = self.one_picture(cx) else {
             return;
         };
         let path = self.library.photo(id).path.clone();
@@ -732,7 +749,7 @@ impl MosaicApp {
 
     /// Picasa's Make a Poster, for the selected photo or the open one.
     pub(super) fn poster_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.one_target() else {
+        let Some(id) = self.one_picture(cx) else {
             return;
         };
         let path = self.library.photo(id).path.clone();
@@ -833,7 +850,10 @@ impl MosaicApp {
         for (folder, found) in self.library.folders.iter().enumerate() {
             for photo in 0..found.photos.len() {
                 let id = PhotoId { folder, photo };
-                if self.library.info(id).albums.contains(&album.token) {
+                let info = self.library.info(id);
+                // A system's screensaver shows pictures: the videos of
+                // the album stay in the album.
+                if info.albums.contains(&album.token) && !info.video {
                     paths.push(self.library.photo(id).path.clone());
                 }
             }

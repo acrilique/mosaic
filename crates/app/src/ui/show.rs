@@ -134,7 +134,8 @@ impl MosaicApp {
         let Some(viewer) = &mut self.viewer else {
             return;
         };
-        if viewer.tool.is_some() {
+        // A video is shown whole: its picture is read at one size.
+        if viewer.tool.is_some() || viewer.video.is_some() {
             return;
         }
         let Some(before) = viewer.shown_size(&room, scale_factor) else {
@@ -421,17 +422,39 @@ impl MosaicApp {
         })
     }
 
+    /// The photo a show that would begin at `id` begins with. A video
+    /// is not shown alone on the screen, where it would not play: a
+    /// slideshow begins with the first photo after it, and there is no
+    /// full screen of it.
+    fn first_for_show(&self, key: &Key, id: PhotoId, play: bool) -> Option<PhotoId> {
+        if !self.is_video(id) {
+            return Some(id);
+        }
+        let photos = &self.library.collections[self.library.position(key)?].photos;
+        let after = photos.iter().skip_while(|&&photo| photo != id);
+        after.copied().find(|&photo| play && !self.is_video(photo))
+    }
+
     /// Shows the open or selected photo alone on the screen, and with
     /// `play` the ones after it too, each for a while.
     pub(super) fn enter_show(&mut self, play: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.show.is_none() {
             let from_library = self.viewer.is_none();
+            let open = self.viewer.as_ref().map(|v| (v.key.clone(), v.id));
+            let Some((key, id)) = open.or_else(|| self.show_start()) else {
+                return;
+            };
+            let Some(first) = self.first_for_show(&key, id, play) else {
+                self.error = Some(t!("video.not_alone").into_owned());
+                cx.notify();
+                return;
+            };
             if from_library {
-                let Some((key, id)) = self.show_start() else {
-                    return;
-                };
-                self.open_viewer(key, id, window, cx);
+                self.open_viewer(key, first, window, cx);
             } else {
+                if first != id {
+                    self.show_in_viewer(first, window, cx);
+                }
                 self.commit_caption(window, cx);
                 self.end_session(window, cx);
                 if let Some(viewer) = &mut self.viewer {
@@ -574,10 +597,7 @@ impl MosaicApp {
 
     /// The slideshow's own step. After the last photo it stops there.
     fn advance_show(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let next = self.viewer_position().and_then(|(collection, index)| {
-            let photos = &self.library.collections[collection].photos;
-            photos.get(index + 1).copied()
-        });
+        let next = self.beside(true);
         if let Some(id) = next {
             self.show_in_viewer(id, window, cx);
         } else {

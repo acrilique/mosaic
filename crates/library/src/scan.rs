@@ -7,7 +7,7 @@ use picasa_format::folder::{INI_NAMES, ORIGINALS_DIRS};
 
 use crate::metadata::{self, Metadata};
 
-/// Extensions (lowercase) of the formats we can decode.
+/// Extensions (lowercase) of the pictures we can decode, RAW files apart.
 pub const PHOTO_EXTENSIONS: [&str; 9] = [
     "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "jpe",
 ];
@@ -237,11 +237,15 @@ pub fn read_embedded(paths: &[PathBuf]) -> Vec<Option<Metadata>> {
     })
 }
 
+/// Whether a file is listed in the library: a picture in one of the
+/// formats read here, a camera's RAW file, or a video.
 #[must_use]
 pub fn is_photo(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| PHOTO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        || crate::raw::is_raw(path)
+        || crate::video::is_video(path)
 }
 
 fn originals(dir: &Path) -> HashMap<String, PathBuf> {

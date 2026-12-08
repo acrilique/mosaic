@@ -72,7 +72,7 @@ impl Fixture {
 
     /// Lets time pass for the slideshow, which the tests' clock only does
     /// when told to.
-    fn wait(&mut self, time: Duration) {
+    pub(super) fn wait(&mut self, time: Duration) {
         self.cx.advance_clock(time);
         self.settle();
     }
