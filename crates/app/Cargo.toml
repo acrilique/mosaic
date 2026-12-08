@@ -7,7 +7,7 @@ edition.workspace = true
 [dependencies]
 mosaic-library = { path = "../library" }
 picasa-format = { path = "../picasa-format" }
-gpui-kit = "0.12.0"
+gpui-kit = "0.13.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dirs = "7"
@@ -18,7 +18,7 @@ unic-langid = "0.9.6"
 futures = "0.3"
 
 [dev-dependencies]
-gpui-kit = { version = "0.12.0", features = ["test-support"] }
+gpui-kit = { version = "0.13.0", features = ["test-support"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 
 trash = "5.4.0"

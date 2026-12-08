@@ -363,10 +363,15 @@ pub fn run(config: Config) {
                 app_id: Some("mosaic".to_owned()),
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, |window, cx| {
+            let opening = gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| MosaicApp::new(config, window, cx))
+            });
+            // Not only logged: with no window there is nothing to close,
+            // and the app would stay running unseen.
+            cx.spawn(async move |_| {
+                opening.await.expect("open the window");
             })
-            .expect("open the window");
+            .detach();
 
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

@@ -164,35 +164,34 @@ impl Fixture {
         let exports = dir.join("exports");
         let outside = Arc::new(Recorded::default());
         let shared = outside.clone();
-        let (window, view) = cx
-            .update(|cx| {
-                gpui_kit::open_window(
-                    gpui_kit::WindowOptions {
-                        window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds {
-                            origin: gpui_kit::Point::default(),
-                            size: size(px(1100.), px(700.)),
-                        })),
-                        focus: false,
-                        show: false,
-                        ..Default::default()
-                    },
-                    cx,
-                    |window, cx| {
-                        let config = Config {
-                            roots,
-                            roots_file: Some(roots_file),
-                            state_dir: Some(state),
-                            cache_dir: cache,
-                            picasa_dirs: vec![picasa],
-                            watch,
-                            export_dir: Some(exports),
-                            outside: shared,
-                        };
-                        cx.new(|cx| MosaicApp::new(config, window, cx))
-                    },
-                )
-            })
-            .unwrap();
+        let opening = cx.update(|cx| {
+            gpui_kit::open_window(
+                gpui_kit::WindowOptions {
+                    window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds {
+                        origin: gpui_kit::Point::default(),
+                        size: size(px(1100.), px(700.)),
+                    })),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                move |window, cx| {
+                    let config = Config {
+                        roots,
+                        roots_file: Some(roots_file),
+                        state_dir: Some(state),
+                        cache_dir: cache,
+                        picasa_dirs: vec![picasa],
+                        watch,
+                        export_dir: Some(exports),
+                        outside: shared,
+                    };
+                    cx.new(|cx| MosaicApp::new(config, window, cx))
+                },
+            )
+        });
+        let (window, view) = cx.foreground_executor().block_test(opening).unwrap();
         let shots = std::env::var_os("MOSAIC_SCREENSHOTS").map(PathBuf::from);
         let mut fixture = Fixture {
             dir,
