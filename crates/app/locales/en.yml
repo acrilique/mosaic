@@ -41,6 +41,7 @@ menu:
     reverse_sort: Reverse Sort
     hidden_pictures: Hidden Pictures
     tags: Tags
+    properties: Properties
     people: People
     show_faces: Show Faces
     rename_person: Rename Person…
@@ -147,15 +148,6 @@ tray:
 viewer:
     back: Back to Library
     failed: This picture could not be opened.
-    pixels: '%{width} × %{height} pixels'
-    taken: Taken %{date}, %{time}
-    duration: '%{length} long'
-    saved_in_picasa: Edited and saved in Picasa; the original is kept.
-    edits: Edits made in Picasa
-    no_edits: None
-    not_shown: (not shown yet)
-    tags: Tags
-    people: People
     previous: Previous picture
     next: Next picture
     make_caption: Make a caption!
@@ -171,7 +163,6 @@ panel:
     basic: Basic Fixes
     tuning: Tuning
     effects: Effects
-    info: Properties
     undo: Undo
     redo: Redo
     undo_edit: Undo %{edit}
@@ -608,3 +599,99 @@ raw:
     saved_beside:
         one: A RAW file cannot be written into. %{n} picture was saved as a JPEG beside it.
         other: A RAW file cannot be written into. %{n} pictures were saved as JPEGs beside them.
+properties:
+    title: Properties
+    of: 'Properties of %{name}:'
+    close: Close the Properties panel
+    none_selected: Select a picture to see its properties.
+    pictures: Pictures
+    pixels: '%{width} × %{height} pixels'
+    edits: Edits made in Picasa
+    no_edits: None
+    not_shown: (not shown yet)
+    saved_in_picasa: Edited and saved in Picasa; the original is kept.
+    field:
+        location: Location
+        file_size: File Size
+        dimensions: Dimensions
+        duration: Duration
+        camera_make: Camera Make
+        camera_model: Camera Model
+        camera_date: Camera Date
+        digitized_date: Digitized Date
+        modified_date: Modified Date
+        file_date: File Date
+        orientation: Orientation
+        flash: Flash
+        focal_length: Focal Length
+        focal_length_35: Focal Length in 35mm Film
+        exposure_time: Exposure Time
+        f_number: F Number
+        iso: ISO
+        white_balance: White Balance
+        metering_mode: Metering Mode
+        exposure_program: Exposure Program
+        exposure_bias: Exposure Bias
+        exposure_mode: Exposure Mode
+        max_aperture: Max Aperture
+        lens: Lens
+        latitude: Latitude
+        longitude: Longitude
+        altitude: Altitude
+        jpeg_quality: JPEG Quality
+        unique_id: Unique ID
+        x_resolution: X Resolution
+        y_resolution: Y Resolution
+        resolution_unit: Resolution Unit
+        software: Software
+        color_space: Color Space
+        artist: Artist
+        copyright: Copyright
+    term:
+        orientation:
+            normal: Normal
+            mirrored: Mirrored
+            rotated_180: Rotated 180°
+            flipped: Flipped
+            mirrored_270: Mirrored and rotated 270°
+            rotated_90: Rotated 90°
+            mirrored_90: Mirrored and rotated 90°
+            rotated_270: Rotated 270°
+        flash:
+            not_used: Not Used
+            used: Used
+        white_balance:
+            auto: Auto
+            manual: Manual
+        metering:
+            average: Average
+            center_weighted: Center Weighted
+            spot: Spot
+            multi_spot: Multi-spot
+            matrix: Matrix
+            partial: Partial
+            other_mode: Other
+        program:
+            manual: Manual
+            program: Program
+            aperture_priority: Aperture Priority
+            shutter_priority: Shutter Priority
+            creative: Creative
+            action: Action
+            portrait: Portrait
+            landscape: Landscape
+        exposure_mode:
+            auto: Auto
+            manual: Manual
+            bracket: Auto Bracket
+        unit:
+            inches: Inches
+            centimeters: Centimeters
+        color_space:
+            uncalibrated: Uncalibrated
+histogram:
+    title: Histogram & Camera Information
+    toggle: Show/Hide Histogram & Camera Information
+    focal_length: 'Focal Length: %{length}'
+    equivalent: '(35mm equivalent: %{length})'
+    iso: 'ISO: %{iso}'

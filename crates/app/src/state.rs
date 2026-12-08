@@ -433,6 +433,10 @@ pub struct Settings {
     pub tags_panel: bool,
     /// Picasa's People panel, which has the place of the Tags panel.
     pub people_panel: bool,
+    /// Picasa's Properties panel, in the same place.
+    pub properties_panel: bool,
+    /// Picasa's "Histogram & Camera Information", under the edit panel.
+    pub histogram: bool,
     /// Whether the faces of the open photo are framed on it.
     pub face_boxes: bool,
     /// Whether the photos are looked through for faces.
@@ -459,6 +463,8 @@ impl Default for Settings {
             view: View::default(),
             tags_panel: false,
             people_panel: false,
+            properties_panel: false,
+            histogram: false,
             face_boxes: true,
             face_detection: true,
             alike: Thresholds::default(),
@@ -507,6 +513,8 @@ impl Settings {
             },
             tags_panel: on("tags"),
             people_panel: on("people") && !on("tags"),
+            properties_panel: on("properties") && !on("people") && !on("tags"),
+            histogram: on("histogram"),
             face_boxes: get("faces").map_or(defaults.face_boxes, |faces| faces == "yes"),
             face_detection: doc
                 .section(FACES)
@@ -585,6 +593,8 @@ impl Settings {
         section.set("hidden", yes_no(self.view.show_hidden));
         section.set("tags", yes_no(self.tags_panel));
         section.set("people", yes_no(self.people_panel));
+        section.set("properties", yes_no(self.properties_panel));
+        section.set("histogram", yes_no(self.histogram));
         section.set("faces", yes_no(self.face_boxes));
         section.set("told_of_ffmpeg", yes_no(self.told_of_ffmpeg));
         let section = doc.section_or_insert(FACES);
@@ -1083,6 +1093,24 @@ mod tests {
     }
 
     #[test]
+    fn one_panel_on_the_right_is_remembered_and_the_histogram() {
+        let dir = temp_dir("settings-panels");
+        let file = dir.join("settings.ini");
+        let settings = Settings {
+            properties_panel: true,
+            histogram: true,
+            ..Settings::default()
+        };
+        settings.save(&file).unwrap();
+        assert_eq!(Settings::load(&file), settings);
+        // They share a place: a file that says several shows one.
+        std::fs::write(&file, "[View]\nproperties=yes\npeople=yes\n").unwrap();
+        let loaded = Settings::load(&file);
+        assert!(loaded.people_panel && !loaded.properties_panel && !loaded.histogram);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn settings_and_albums_are_remembered() {
         let dir = temp_dir("settings");
         let file = dir.join("settings.ini");
@@ -1096,7 +1124,6 @@ mod tests {
                 show_hidden: true,
             },
             tags_panel: true,
-            people_panel: false,
             face_boxes: false,
             face_detection: false,
             alike: Thresholds {
@@ -1150,6 +1177,7 @@ mod tests {
                 },
             },
             told_of_ffmpeg: true,
+            ..Settings::default()
         };
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), settings);

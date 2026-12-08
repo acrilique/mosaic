@@ -106,6 +106,7 @@ impl MosaicApp {
         let shown = self.settings.view;
         let tags = self.settings.tags_panel;
         let (people, faces) = (self.settings.people_panel, self.settings.face_boxes);
+        let properties = self.settings.properties_panel;
         let view = view.clone();
         menu_button("menu-view", tr!("menu.view")).dropdown_menu(
             move |menu: PopupMenu, window, cx| {
@@ -141,6 +142,14 @@ impl MosaicApp {
                 )
                 .item(
                     menu_item(&view, tr!("menu.tags"), MosaicApp::toggle_tags_panel).checked(tags),
+                )
+                .item(
+                    menu_item(
+                        &view,
+                        tr!("menu.properties"),
+                        MosaicApp::toggle_properties_panel,
+                    )
+                    .checked(properties),
                 )
                 .item(
                     menu_item(&view, tr!("menu.show_faces"), |view, _, cx| {
@@ -608,6 +617,12 @@ impl MosaicApp {
                 tr!("menu.delete"),
                 MosaicApp::delete_dialog,
             ))
+            .separator()
+            .item(menu_item(
+                view,
+                tr!("menu.properties"),
+                MosaicApp::show_properties_panel,
+            ))
     }
 
     fn set_thumb_size(&mut self, size: f32, window: &mut Window, cx: &mut Context<Self>) {
@@ -710,6 +725,7 @@ impl MosaicApp {
     ) -> impl IntoElement {
         let width = self.lightbox_width(window);
         self.ensure_layout(width.max(self.cell()));
+        self.sync_properties(window, cx);
 
         // The list on the left follows the thumbnail view, unless an entry
         // was just picked and the view has not been scrolled since.
@@ -774,6 +790,9 @@ impl MosaicApp {
             })
             .when(self.settings.people_panel, |this| {
                 this.child(self.render_people_panel(cx))
+            })
+            .when(self.settings.properties_panel, |this| {
+                this.child(self.render_properties_panel(cx))
             })
     }
 

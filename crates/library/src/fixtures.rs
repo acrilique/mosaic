@@ -7,9 +7,9 @@ use image::codecs::jpeg::JpegEncoder;
 
 /// One entry of a TIFF directory: its tag, the kind of its values, how
 /// many they are, and their bytes.
-struct Entry(u16, u16, u32, Vec<u8>);
+pub(crate) struct Entry(u16, u16, u32, Vec<u8>);
 
-fn shorts(tag: u16, values: &[u16]) -> Entry {
+pub(crate) fn shorts(tag: u16, values: &[u16]) -> Entry {
     let bytes = values.iter().flat_map(|v| v.to_le_bytes()).collect();
     Entry(tag, 3, u32::try_from(values.len()).unwrap_or(0), bytes)
 }
@@ -19,10 +19,19 @@ fn longs(tag: u16, values: &[u32]) -> Entry {
     Entry(tag, 4, u32::try_from(values.len()).unwrap_or(0), bytes)
 }
 
-fn text(tag: u16, value: &str) -> Entry {
+pub(crate) fn text(tag: u16, value: &str) -> Entry {
     let mut bytes = value.as_bytes().to_vec();
     bytes.push(0);
     Entry(tag, 2, u32::try_from(bytes.len()).unwrap_or(0), bytes)
+}
+
+/// Fractions as EXIF writes them: one number over another.
+pub(crate) fn rationals(tag: u16, values: &[(u32, u32)]) -> Entry {
+    let bytes = values
+        .iter()
+        .flat_map(|(over, under)| [over.to_le_bytes(), under.to_le_bytes()].concat())
+        .collect();
+    Entry(tag, 5, u32::try_from(values.len()).unwrap_or(0), bytes)
 }
 
 /// Whole numbers over ten thousand, signed or not.
@@ -37,7 +46,7 @@ fn fractions(tag: u16, kind: u16, values: &[i32]) -> Entry {
 /// Appends a directory to `file`, with the values too long for their
 /// entry after it, and says where it starts. `patch` names the entries
 /// whose value is the place of something written later.
-fn directory(file: &mut Vec<u8>, mut entries: Vec<Entry>) -> usize {
+pub(crate) fn directory(file: &mut Vec<u8>, mut entries: Vec<Entry>) -> usize {
     entries.sort_by_key(|entry| entry.0);
     let start = file.len();
     let mut after = start + 2 + entries.len() * 12 + 4;
@@ -174,6 +183,90 @@ pub fn dng(raw: &Raw<'_>) -> Vec<u8> {
     };
     file[4..8].copy_from_slice(&u32::try_from(first).unwrap_or(0).to_le_bytes());
     file
+}
+
+/// What a camera records beside a picture, as a TIFF: the settings of
+/// a Nikon Coolpix S210 whose Properties panel a screenshot of Picasa
+/// 3.9 shows, and a place near Barcelona.
+#[must_use]
+pub fn camera_exif() -> Vec<u8> {
+    let mut file = b"II*\x00\x00\x00\x00\x00".to_vec();
+    let settings = directory(
+        &mut file,
+        vec![
+            rationals(0x829a, &[(10, 2662)]),
+            rationals(0x829d, &[(31, 10)]),
+            shorts(0x8822, &[2]),
+            shorts(0x8827, &[64]),
+            text(0x9003, "2012:07:03 19:47:52"),
+            text(0x9004, "2012:07:03 19:47:52"),
+            fractions(0x9204, 10, &[3333]),
+            rationals(0x9205, &[(33, 10)]),
+            shorts(0x9207, &[5]),
+            shorts(0x9209, &[16]),
+            rationals(0x920a, &[(63, 10)]),
+            shorts(0xa001, &[1]),
+            shorts(0xa402, &[0]),
+            shorts(0xa403, &[0]),
+            shorts(0xa405, &[38]),
+            text(0xa420, "0cb4bf9198ffbee1ab4c5616d866583e"),
+        ],
+    );
+    let place = directory(
+        &mut file,
+        vec![
+            text(1, "N"),
+            rationals(2, &[(41, 1), (24, 1), (1220, 100)]),
+            text(3, "E"),
+            rationals(4, &[(2, 1), (10, 1), (2640, 100)]),
+            Entry(5, 1, 1, vec![0]),
+            rationals(6, &[(125, 10)]),
+        ],
+    );
+    let first = directory(
+        &mut file,
+        vec![
+            text(0x010f, "NIKON"),
+            text(0x0110, "COOLPIX S210"),
+            shorts(0x0112, &[1]),
+            rationals(0x011a, &[(300, 1)]),
+            rationals(0x011b, &[(300, 1)]),
+            shorts(0x0128, &[2]),
+            text(0x0131, "COOLPIX S210 V1.0"),
+            text(0x0132, "2012:07:03 19:47:52"),
+            longs(0x8769, &[u32::try_from(settings).unwrap_or(0)]),
+            longs(0x8825, &[u32::try_from(place).unwrap_or(0)]),
+        ],
+    );
+    file[4..8].copy_from_slice(&u32::try_from(first).unwrap_or(0).to_le_bytes());
+    file
+}
+
+/// A JPEG with that put into it, where a camera puts it.
+#[must_use]
+pub fn with_exif(jpeg: &[u8], exif: &[u8]) -> Vec<u8> {
+    let mut out = jpeg[..2].to_vec();
+    out.extend([0xff, 0xe1]);
+    out.extend(u16::try_from(exif.len() + 8).unwrap_or(0).to_be_bytes());
+    out.extend(b"Exif\0\0");
+    out.extend(exif);
+    out.extend(&jpeg[2..]);
+    out
+}
+
+/// A picture as that camera would have written it.
+///
+/// # Panics
+///
+/// If the picture cannot be written as a JPEG, which a picture with
+/// pixels can.
+#[must_use]
+pub fn camera_jpeg(picture: &RgbImage) -> Vec<u8> {
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, 90)
+        .encode_image(picture)
+        .expect("a picture that can be written as a JPEG");
+    with_exif(&jpeg, &camera_exif())
 }
 
 fn boxed(name: [u8; 4], body: &[u8]) -> Vec<u8> {

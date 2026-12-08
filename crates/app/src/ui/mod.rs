@@ -32,6 +32,9 @@ mod people;
 #[cfg(test)]
 mod people_tests;
 mod print;
+mod properties;
+#[cfg(test)]
+mod properties_tests;
 mod scan;
 #[cfg(test)]
 mod scan_tests;
@@ -66,7 +69,6 @@ use gpui_kit::{
     UniformListScrollHandle, Window, WindowBounds, WindowOptions, actions, point, px, rgb, size,
 };
 
-use mosaic_library::Metadata;
 use rust_i18n::t;
 
 use crate::i18n::{self, tr};
@@ -93,6 +95,7 @@ actions!(
         Hide,
         Unhide,
         ToggleTags,
+        ToggleProperties,
         SelectAll,
         ZoomIn,
         ZoomOut,
@@ -156,7 +159,6 @@ struct Viewer {
     id: PhotoId,
     image: Option<Arc<RenderImage>>,
     pixels: Option<(u32, u32)>,
-    meta: Metadata,
     failed: bool,
     /// Held so that dropping or replacing it abandons the load.
     task: Option<Task<()>>,
@@ -200,6 +202,8 @@ struct Viewer {
     ignored: Vec<people::IgnoredRow>,
     /// The open one is a video: the moment of it that is shown.
     video: Option<video::Still>,
+    /// The histogram of the picture as it is shown, while its box is.
+    histogram: Option<Arc<RenderImage>>,
 }
 
 /// Remembers what was at the top of the thumbnail view, so it can be put
@@ -338,6 +342,8 @@ pub struct MosaicApp {
     viewer: Option<Viewer>,
     /// The open photo has the whole screen, for a slideshow or without.
     show: Option<show::Show>,
+    /// What the Properties panel and the histogram box say of a file.
+    properties: properties::Shown,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -443,6 +449,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-h", Hide, Some("Mosaic")),
         KeyBinding::new("ctrl-shift-h", Unhide, Some("Mosaic")),
         KeyBinding::new("ctrl-t", ToggleTags, Some("Mosaic")),
+        // Not from a field or a menu: the panel takes the place of the
+        // one the field is in, and Enter is theirs with or without Alt.
+        KeyBinding::new("alt-enter", ToggleProperties, Some(PLAIN)),
         KeyBinding::new("ctrl-a", SelectAll, Some(PLAIN)),
         KeyBinding::new("ctrl-=", ZoomIn, Some("Mosaic")),
         KeyBinding::new("ctrl-+", ZoomIn, Some("Mosaic")),
@@ -495,8 +504,7 @@ impl MosaicApp {
         let state_file = |name: &str| config.state_dir.as_ref().map(|dir| dir.join(name));
         let settings_file = state_file("settings.ini");
         let settings = settings_file.as_deref().map_or_default(Settings::load);
-        let create = create::State::new(&config);
-        let video = config.outside.video();
+        let (create, video) = (create::State::new(&config), config.outside.video());
         let mut view = MosaicApp {
             focus,
             roots: config.roots,
@@ -568,6 +576,7 @@ impl MosaicApp {
             range_start: None,
             viewer: None,
             show: None,
+            properties: properties::Shown::default(),
             error: None,
             _subscriptions: subscriptions,
         };
@@ -1413,7 +1422,8 @@ impl MosaicApp {
         self.notice = None;
         if let Some(mut viewer) = self.viewer.take() {
             let faces = viewer.take_faces();
-            for image in viewer.image.into_iter().chain(viewer.previews).chain(faces) {
+            let images = viewer.image.into_iter().chain(viewer.previews);
+            for image in images.chain(faces).chain(viewer.histogram) {
                 cx.drop_image(image, Some(window));
             }
             self.focus.focus(window, cx);
@@ -1444,9 +1454,7 @@ impl MosaicApp {
         viewer.task = Some(cx.spawn_in(window, async move |view, cx| {
             let loaded = cx
                 .background_spawn(async move {
-                    let meta = mosaic_library::metadata::read(&path).unwrap_or_default();
-                    let working = mosaic_library::Working::load(&path, images::WORKING_PIXELS);
-                    (working, meta)
+                    mosaic_library::Working::load(&path, images::WORKING_PIXELS)
                 })
                 .await;
             view.update_in(cx, |view, window, cx| {
@@ -1456,8 +1464,6 @@ impl MosaicApp {
                 if viewer.id != id {
                     return;
                 }
-                let (loaded, meta) = loaded;
-                viewer.meta = meta;
                 match loaded {
                     Ok(working) => {
                         viewer.working = Some(Arc::new(working));
@@ -1511,11 +1517,14 @@ impl MosaicApp {
         for face in viewer.take_faces() {
             cx.drop_image(face, Some(window));
         }
+        // Of the photo being left, as its histogram is.
+        if let Some(plot) = viewer.histogram.take() {
+            cx.drop_image(plot, Some(window));
+        }
         let pixels = viewer.pixels.take();
         viewer.working = None;
         viewer.video = None;
         viewer.tool = None;
-        viewer.meta = Metadata::default();
         viewer.fit_to_view();
         // Until it is decoded the thumbnail stands in, not the previous photo.
         if let Some(old) = viewer.image.take() {
@@ -1644,6 +1653,7 @@ impl Render for MosaicApp {
             .on_action(cx.listener(|view, _: &ToggleTags, window, cx| {
                 view.toggle_tags_panel(window, cx);
             }))
+            .on_action(cx.listener(Self::on_toggle_properties))
             .on_action(cx.listener(|view, _: &SelectAll, _, cx| view.select_all(cx)))
             .on_action(cx.listener(|view, _: &RotateClockwise, window, cx| {
                 view.rotate(1, window, cx);

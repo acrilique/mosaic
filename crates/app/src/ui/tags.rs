@@ -19,6 +19,9 @@ use super::*;
 impl MosaicApp {
     pub(super) fn toggle_tags_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.tags_panel = !self.settings.tags_panel;
+        if self.settings.tags_panel {
+            self.settings.properties_panel = false;
+        }
         if self.settings.tags_panel && self.settings.people_panel {
             // The People panel had the place, and its tool with it.
             self.settings.people_panel = false;

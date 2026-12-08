@@ -566,15 +566,24 @@ fn a_raw_file_is_shown_edited_and_saved_as_a_jpeg_beside_it() {
     let file = raw_file();
     fx.open_at(RAW_AT);
     assert_eq!(fx.viewed().as_deref(), Some(RAW));
-    let (pixels, shown, taken) = fx.read(|view| {
+    let (pixels, shown) = fx.read(|view| {
         let viewer = view.viewer.as_ref().unwrap();
-        (viewer.pixels, viewer.image.is_some(), viewer.meta.taken)
+        (viewer.pixels, viewer.image.is_some())
     });
     assert_eq!((pixels, shown), (Some((320, 240)), true));
-    assert_eq!(
-        taken.map(|t| t.to_string()).as_deref(),
-        Some("2019-08-03 17:20:05")
-    );
+    // Its Properties are what its camera recorded, as of any photo.
+    fx.act(|window, cx| window.click("properties", cx));
+    let (name, rows) = fx.read(MosaicApp::properties_listed);
+    assert_eq!(name, RAW);
+    let said = |label: &str| {
+        rows.iter()
+            .find(|(l, _)| l == label)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(said("Camera Date"), Some("2019:08:03 17:20:05"));
+    assert_eq!(said("Camera Model"), Some("Test Camera"));
+    assert_eq!(said("Dimensions"), Some("320 × 240 pixels"));
+    fx.act(|window, cx| window.click("properties-close", cx));
     fx.shot("73-raw-open");
 
     // Edited like any photo: the edits are in the ini, the caption too,
@@ -620,4 +629,73 @@ fn a_raw_file_is_shown_edited_and_saved_as_a_jpeg_beside_it() {
     assert!(fx.names("Varis").contains(&"port.jpg".to_owned()));
     assert_eq!(fx.viewed().as_deref(), Some(RAW));
     fx.shot("74-raw-saved-beside");
+}
+
+#[test]
+fn the_properties_of_a_video_are_what_its_file_and_ffmpeg_say() {
+    let dir = temp_dir("ui-video-properties");
+    build_library(&dir.join("photos"));
+    let varis = dir.join("photos/Varis");
+    std::fs::write(varis.join(VIDEO), fixtures::quicktime(MADE, false)).unwrap();
+    // Of a kind whose file is not read here.
+    std::fs::write(varis.join("zoo.mkv"), b"matroska").unwrap();
+    let mut fx = Fixture::start(dir);
+    let said = |fx: &mut Fixture| {
+        let (name, rows) = fx.read(MosaicApp::properties_listed);
+        let labels: Vec<String> = rows.iter().map(|(label, _)| label.clone()).collect();
+        let value = |label: &str| {
+            rows.iter()
+                .find(|(l, _)| l == label)
+                .map(|(_, v)| v.clone())
+        };
+        (name, labels, value("Dimensions"), value("Duration"))
+    };
+
+    // Selected among the photos: what the file says, and no histogram
+    // or camera to go with it.
+    fx.select("Varis", &[VIDEO_AT]);
+    fx.act(|window, cx| window.click("properties", cx));
+    let (name, labels, size, length) = said(&mut fx);
+    assert_eq!(name, VIDEO);
+    assert_eq!(
+        labels,
+        [
+            "Location",
+            "File Size",
+            "Dimensions",
+            "Duration",
+            "Camera Date",
+            "File Date"
+        ]
+    );
+    assert_eq!(size.as_deref(), Some("1920 × 1080 pixels"));
+    assert_eq!(length.as_deref(), Some("0:13"));
+
+    // The other says nothing of itself until it is open, when ffmpeg
+    // has looked at it.
+    fx.select("Varis", &[VIDEO_AT + 1]);
+    let (name, labels, ..) = said(&mut fx);
+    assert_eq!(name, "zoo.mkv");
+    assert_eq!(labels, ["Location", "File Size", "File Date"]);
+    fx.update(MosaicApp::view_selected);
+    assert_eq!(fx.viewed().as_deref(), Some("zoo.mkv"));
+    let (_, labels, size, length) = said(&mut fx);
+    assert_eq!(
+        labels,
+        [
+            "Location",
+            "File Size",
+            "Dimensions",
+            "Duration",
+            "File Date"
+        ]
+    );
+    assert_eq!(size.as_deref(), Some("320 × 240 pixels"));
+    assert_eq!(length.as_deref(), Some("0:04"));
+    // A video has no edits, so none are counted for it.
+    fx.update(MosaicApp::toggle_histogram);
+    assert!(fx.read(|view| view.viewer.as_ref().unwrap().histogram.is_none()));
+    let mut button = true;
+    fx.act(|window, _| button = window.try_find("histogram").is_some());
+    assert!(!button);
 }

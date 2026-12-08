@@ -7,6 +7,7 @@ pub mod faces;
 pub mod files;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
+pub mod histogram;
 pub mod index;
 pub mod likeness;
 pub mod metadata;
@@ -16,6 +17,7 @@ pub mod ops;
 mod pdf;
 pub mod poster;
 pub mod print;
+pub mod properties;
 pub mod raw;
 pub mod recognise;
 pub mod render;

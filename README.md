@@ -16,8 +16,9 @@ library previously managed by Picasa.
   tags into them, moves, renames and deletes them along with what the ini
   says of them, exports copies of them, lays them out on pages to print,
   makes posters, collages, movies and web pages of them, looks for faces in
-  them and tells which of them look alike, and keeps an on-disk thumbnail
-  cache and an index of the library. No UI.
+  them and tells which of them look alike, reads what their cameras
+  recorded in them, counts the histogram of a picture, and keeps an on-disk
+  thumbnail cache and an index of the library. No UI.
 
 - `crates/app` (`mosaic`): the window, built with gpui (through `gpui-kit`)
   and laid out like Picasa's library.
@@ -105,6 +106,27 @@ so do the pictures and the clips taken out of videos.
   field to add one. Both are written into the JPEG as IPTC, where Picasa put
   them and reads them from. Other formats, RAW files and videos among them,
   get their caption in the ini, as in Picasa, and cannot be tagged.
+- Properties: View > Properties (Alt+Enter), the button with an i at the
+  bottom right, or Properties in the menu of a right click, shows Picasa's
+  Properties panel, in the place of the Tags and People panels. It says
+  whose properties they are ("Properties of IMG_0001.JPG:") and lists them,
+  each name over its value: where the file is, its size and its dimensions,
+  then what the camera recorded in it, in Picasa's order and written as
+  Picasa wrote it (Camera Make, Camera Model, the three dates as the file
+  has them, File Date, Orientation, Flash, Focal Length, Focal Length in
+  35mm Film, Exposure Time as `0.004s (1/250)`, F Number as `f/2.8`, ISO,
+  White Balance, Metering Mode, Exposure Program), then the exposure bias
+  and mode, the widest aperture, the lens, the place and height GPS gave,
+  the JPEG quality, the Unique ID, the resolution, the software, the colour
+  space, the artist and the copyright. What a file does not have is not
+  listed: a drawing has a place, a size, dimensions and a date. A RAW file
+  lists what its camera recorded like any photo, and a video what its file
+  says (dimensions, duration, when it was made) or, open, what ffmpeg says
+  of it. Under them are the edits the ini has for the photo, with those
+  Mosaic cannot draw marked. With several photos selected the panel says
+  how many they are, their folder if they share one and what they take on
+  the disk; with none, the same of the album or folder being looked at.
+  The file is read behind the window, and again when it changes.
 - Files: File > Rename (F2) renames one photo, or numbers several (`Name`,
   `Name-1`, `Name-2`…), optionally with the date and the size in pixels.
   Dragging photos onto a folder moves them there, and File > Move to New
@@ -297,6 +319,14 @@ Double-click a photo to open it.
   Ctrl+= and Ctrl+- zoom in steps. A photo is shown whole from a picture
   of at most 2048 pixels a side; zoomed further in than that has pixels
   for, it is read again at full size, behind the window.
+- Histogram: the button at the left above an open photo shows and hides
+  Picasa's "Histogram & Camera Information" at the foot of the edit panel:
+  how many pixels of the picture have each level of red, green and blue,
+  as three shapes over each other, and under it the camera, its focal
+  length (and the 35mm equivalent), the exposure time, the aperture and
+  the ISO, as Picasa set them out. It is of the picture as it is shown,
+  edits included, and follows each edit, a slider while it is dragged too.
+  Whether it is shown is remembered.
 - Full screen: View > Full Screen (F11) shows the open or selected photo
   alone on the screen. The arrow keys step, the wheel zooms, Esc leaves.
 - Slideshow: View > Slideshow (Ctrl+4), or the play button beside the
@@ -831,6 +861,60 @@ integers where Picasa used integers. What differs, knowingly:
   written into: the new one gets a number. Picasa kept these in `Picasa
   HTML Exports` in the home folder; here they are with the rest in
   Pictures.
+- What the Properties panel looked like, what it called each line, in
+  which order, and how it wrote the values is taken from pictures of
+  Picasa 3.8 and 3.9 that others published
+  ([picasageeks.com](https://picasageeks.com/2010/10/who-took-that-picture/),
+  [its ISO article](http://picasageeks.com/2011/05/how-picasa-can-teach-you-to-take-better-pictures),
+  [makeuseof.com](https://www.makeuseof.com/tag/heck-photo-checking-picasa-camera-settings/)),
+  not from Picasa's help, which does not describe it. They show the lines
+  from Location to Exposure Program, and JPEG Quality, Unique ID, the
+  resolution and Software near the end. Where the lines between those went
+  (exposure bias and mode, widest aperture, lens, GPS) and after them
+  (colour space, artist, copyright), what they were called and how their
+  values were written is this program's choice. Of the words a value can
+  be, only "Normal", "Not Used", "Auto", "Matrix", "Program" and "Inches"
+  were seen; the others are ours.
+- Picasa went on to list every tag a file had (YCbCr Positioning,
+  Components Configuration, Compressed Bits Per Pixel…), a small picture
+  of the file's own thumbnail, and CCD Width with a 35mm focal length it
+  worked out from that when the camera gave none. None of these is listed
+  here, and what cameras keep in notes of their own (the lens, on older
+  ones) is not read. Picasa listed ISO among the other tags in one of the
+  pictures and after F Number in another; here it is after F Number.
+- The camera's dates are written as the file has them, which is what
+  Picasa did. File Date is written as Mosaic writes dates, where Picasa
+  wrote it as Windows was set to; sizes are "320 KB" where Picasa had
+  "320KB", and dimensions have a × where Picasa had an x. Dimensions are
+  the picture's as the file stores it, but of a RAW file as it is shown
+  upright.
+- What Picasa's panel said with several photos selected, with none, and
+  of a video is not known: what it says here is described under
+  Organising. The list of edits under the properties was never in
+  Picasa's panel; it was Mosaic's own "Properties" tab of the edit panel
+  before there was this one. The tags and the people of a photo, which
+  that tab also listed, are in their own panels.
+- Alt+Enter shows and hides the panel, as in Picasa, but not while a
+  field or a menu has the keys: the panel would take the place of the one
+  being typed in.
+- The histogram box is where a picture of Picasa 3.9 has it, at the foot
+  of the edit panel, with its button at the left above the photo; before
+  Picasa 3.6 it lay over a corner of the photo, with the button under it
+  ([picasageeks.com](https://picasageeks.com/2009/09/picasa-tip-picture-information/),
+  [cursus-fotografie.nl](https://cursus-fotografie.nl/histogram-fotocamera.php)).
+  Its text follows those pictures ("1/266s", "f/3.1", "ISO: 64", "Focal
+  Length: 6.3mm", "(35mm equivalent: 38mm)"). The colours of the three
+  shapes, and how tall they are drawn, are this program's: the fullest
+  level that is neither black nor white reaches the top, so that a burnt
+  out sky does not flatten the rest. It counts the picture the viewer
+  draws, of 2048 pixels at most, not the file's every pixel. A video has
+  no histogram.
+- A RAW file's properties are read from the file itself where it is a
+  TIFF (most are, Olympus's and Panasonic's under a number of their own),
+  from the camera's own picture inside it for Fuji's, and from the boxes
+  Canon's CR3 keeps them in, without what GPS gave. Only Adobe's DNG and
+  Canon's boxes were tried, and on files made up for the tests, not on a
+  camera's.
 
 The UI tests drive the real window headlessly. To also save pictures of it:
 

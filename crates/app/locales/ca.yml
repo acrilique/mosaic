@@ -37,6 +37,7 @@ menu:
     reverse_sort: Inverteix l'ordre
     hidden_pictures: Fotos amagades
     tags: Etiquetes
+    properties: Propietats
     people: Persones
     show_faces: Mostra les cares
     rename_person: Canvia el nom de la persona…
@@ -143,15 +144,6 @@ tray:
 viewer:
     back: Torna a la biblioteca
     failed: No s'ha pogut obrir aquesta imatge.
-    pixels: '%{width} × %{height} píxels'
-    taken: Feta el %{date}, %{time}
-    duration: Dura %{length}
-    saved_in_picasa: Editada i desada amb el Picasa; se'n conserva l'original.
-    edits: Edicions fetes amb el Picasa
-    no_edits: Cap
-    not_shown: (encara no es mostra)
-    tags: Etiquetes
-    people: Persones
     previous: Imatge anterior
     next: Imatge següent
     make_caption: Escriu un peu de foto!
@@ -167,7 +159,6 @@ panel:
     basic: Retocs bàsics
     tuning: Ajustaments
     effects: Efectes
-    info: Propietats
     undo: Desfés
     redo: Refés
     undo_edit: 'Desfés: %{edit}'
@@ -605,3 +596,99 @@ raw:
     saved_beside:
         one: En un fitxer RAW no s'hi pot escriure. S'ha desat %{n} foto com a JPEG al seu costat.
         other: En un fitxer RAW no s'hi pot escriure. S'han desat %{n} fotos com a JPEG al seu costat.
+properties:
+    title: Propietats
+    of: 'Propietats de %{name}:'
+    close: Tanca el tauler de propietats
+    none_selected: Seleccioneu una foto per veure'n les propietats.
+    pictures: Fotos
+    pixels: '%{width} × %{height} píxels'
+    edits: Edicions fetes amb el Picasa
+    no_edits: Cap
+    not_shown: (encara no es mostra)
+    saved_in_picasa: Editada i desada amb el Picasa; se'n conserva l'original.
+    field:
+        location: Ubicació
+        file_size: Mida del fitxer
+        dimensions: Dimensions
+        duration: Durada
+        camera_make: Marca de la càmera
+        camera_model: Model de la càmera
+        camera_date: Data de la càmera
+        digitized_date: Data de digitalització
+        modified_date: Data de modificació
+        file_date: Data del fitxer
+        orientation: Orientació
+        flash: Flaix
+        focal_length: Distància focal
+        focal_length_35: Distància focal en pel·lícula de 35 mm
+        exposure_time: Temps d'exposició
+        f_number: Nombre f
+        iso: ISO
+        white_balance: Balanç de blancs
+        metering_mode: Mode de mesura
+        exposure_program: Programa d'exposició
+        exposure_bias: Compensació de l'exposició
+        exposure_mode: Mode d'exposició
+        max_aperture: Obertura màxima
+        lens: Objectiu
+        latitude: Latitud
+        longitude: Longitud
+        altitude: Altitud
+        jpeg_quality: Qualitat del JPEG
+        unique_id: Identificador únic
+        x_resolution: Resolució X
+        y_resolution: Resolució Y
+        resolution_unit: Unitat de resolució
+        software: Programari
+        color_space: Espai de color
+        artist: Autor
+        copyright: Copyright
+    term:
+        orientation:
+            normal: Normal
+            mirrored: Emmirallada
+            rotated_180: Girada 180°
+            flipped: Capgirada
+            mirrored_270: Emmirallada i girada 270°
+            rotated_90: Girada 90°
+            mirrored_90: Emmirallada i girada 90°
+            rotated_270: Girada 270°
+        flash:
+            not_used: No s'ha fet servir
+            used: S'ha fet servir
+        white_balance:
+            auto: Automàtic
+            manual: Manual
+        metering:
+            average: Mitjana
+            center_weighted: Ponderada al centre
+            spot: Puntual
+            multi_spot: Multipuntual
+            matrix: Matricial
+            partial: Parcial
+            other_mode: Altres
+        program:
+            manual: Manual
+            program: Programa
+            aperture_priority: Prioritat a l'obertura
+            shutter_priority: Prioritat a l'obturador
+            creative: Creatiu
+            action: Acció
+            portrait: Retrat
+            landscape: Paisatge
+        exposure_mode:
+            auto: Automàtic
+            manual: Manual
+            bracket: Forquilla automàtica
+        unit:
+            inches: Polzades
+            centimeters: Centímetres
+        color_space:
+            uncalibrated: Sense calibrar
+histogram:
+    title: Histograma i informació de la càmera
+    toggle: Mostra o amaga l'histograma i la informació de la càmera
+    focal_length: 'Distància focal: %{length}'
+    equivalent: '(equivalent a 35 mm: %{length})'
+    iso: 'ISO: %{iso}'

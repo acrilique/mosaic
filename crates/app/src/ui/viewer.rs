@@ -3,15 +3,14 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, FontWeight, ImageSource, InteractiveElement as _, IntoElement,
+    AnyElement, ClickEvent, Context, ImageSource, InteractiveElement as _, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    TestSupportExt as _, Window, canvas, div, img, px,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, TestSupportExt as _, Window,
+    canvas, div, img, px,
 };
 
 use super::library::fit;
 use super::*;
-use crate::model::{format_date, format_size};
 
 const STRIP_THUMB: f32 = 48.;
 const STRIP_CELL: f32 = 60.;
@@ -85,17 +84,17 @@ impl MosaicApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let Some(viewer) = &self.viewer else {
+        if self.viewer.is_none() {
             return div().into_any_element();
-        };
-        let id = viewer.id;
+        }
+        self.sync_properties(window, cx);
         self.sync_faces(window, cx);
         let room_width = self.picture_room(window).inside().0;
         let room = self.render_room(window, cx);
         let panel = if self.viewing_video() {
-            self.render_video_panel(id, cx).into_any_element()
+            self.render_video_panel(cx).into_any_element()
         } else {
-            self.render_edit_panel(id, cx).into_any_element()
+            self.render_edit_panel(cx).into_any_element()
         };
         let video_bar = self.render_video_bar(window, cx);
 
@@ -144,6 +143,9 @@ impl MosaicApp {
             })
             .when(self.settings.people_panel, |this| {
                 this.child(self.render_people_panel(cx))
+            })
+            .when(self.settings.properties_panel, |this| {
+                this.child(self.render_properties_panel(cx))
             })
             .into_any_element()
     }
@@ -213,112 +215,6 @@ impl MosaicApp {
         }
     }
 
-    pub(super) fn render_details(&mut self, id: PhotoId) -> impl IntoElement {
-        let photo = self.library.photo(id);
-        let info = self.library.info(id);
-        let pixels = self.viewer.as_ref().and_then(|v| v.pixels);
-        let heading = |text: SharedString| {
-            div()
-                .mt_3()
-                .font_weight(FontWeight::BOLD)
-                .text_color(color(MUTED))
-                .child(text)
-        };
-
-        let meta = self.viewer.as_ref().map_or_default(|v| v.meta.clone());
-        let mut facts = vec![format_size(photo.size)];
-        if let Some(taken) = meta.taken {
-            facts.push(
-                t!(
-                    "viewer.taken",
-                    date = format_date(taken.date()),
-                    time = taken.format("%H:%M")
-                )
-                .into_owned(),
-            );
-        }
-        let video = self.viewer.as_ref().and_then(|v| v.video.as_ref());
-        // Of a video the file says its size where nothing else does.
-        let pixels = pixels.or_else(|| video.and_then(|video| video.facts.size));
-        if let Some((w, h)) = pixels {
-            facts.insert(0, t!("viewer.pixels", width = w, height = h).into_owned());
-        }
-        if let Some(seconds) = video.map(video::Still::seconds).filter(|s| *s > 0.) {
-            let length = video::clock(seconds);
-            facts.insert(0, t!("viewer.duration", length = length).into_owned());
-        }
-        if info.video {
-            return v_flex()
-                .gap_1()
-                .child(
-                    div()
-                        .mt_3()
-                        .font_weight(FontWeight::BOLD)
-                        .truncate()
-                        .child(SharedString::from(photo.file_name.clone())),
-                )
-                .children(
-                    facts
-                        .into_iter()
-                        .map(|fact| div().text_color(color(MUTED)).child(fact)),
-                );
-        }
-        let people = info.people.clone();
-        let tags = info.tags.clone();
-        let saved = photo.original.is_some();
-
-        v_flex()
-            .gap_1()
-            .child(
-                div()
-                    .mt_3()
-                    .font_weight(FontWeight::BOLD)
-                    .truncate()
-                    .child(SharedString::from(photo.file_name.clone())),
-            )
-            .children(
-                facts
-                    .into_iter()
-                    .map(|fact| div().text_color(color(MUTED)).child(fact)),
-            )
-            .when(saved, |this| {
-                this.child(
-                    div()
-                        .text_color(color(MUTED))
-                        .child(tr!("viewer.saved_in_picasa")),
-                )
-            })
-            .child(heading(tr!("viewer.edits")))
-            .when(info.edit_names.is_empty(), |this| {
-                this.child(div().text_color(color(MUTED)).child(tr!("viewer.no_edits")))
-            })
-            .children(info.edit_names.iter().map(|(name, shown)| {
-                // Translations can be too long for one line of the panel.
-                h_flex()
-                    .flex_wrap()
-                    .gap_x_1()
-                    .child(SharedString::from(name.clone()))
-                    .when(!shown, |this| {
-                        this.child(
-                            div()
-                                .text_color(color(MUTED))
-                                .child(tr!("viewer.not_shown")),
-                        )
-                    })
-            }))
-            .when(!tags.is_empty(), |this| {
-                this.child(heading(tr!("viewer.tags")))
-                    .child(SharedString::from(tags.join(", ")))
-            })
-            .when(!people.is_empty(), |this| {
-                this.child(heading(tr!("viewer.people"))).children(
-                    people
-                        .into_iter()
-                        .map(|name| div().child(SharedString::from(name))),
-                )
-            })
-    }
-
     fn render_filmstrip(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let strip = h_flex()
             .h(px(STRIP_HEIGHT))
@@ -340,11 +236,15 @@ impl MosaicApp {
         let width = f32::from(window.viewport_size().width)
             - SIDEBAR_WIDTH
             - self.side_panel_width()
-            - 110.;
+            - 150.;
         let shown = ((width / STRIP_CELL).floor() as usize).clamp(1, ids.len());
         let first = index.saturating_sub(shown / 2).min(ids.len() - shown);
 
         strip
+            // Where Picasa 3.9 had it: at the left, above the picture.
+            .when(!self.viewing_video(), |this| {
+                this.child(self.histogram_button(cx))
+            })
             .child(
                 Button::new("previous")
                     .ghost()

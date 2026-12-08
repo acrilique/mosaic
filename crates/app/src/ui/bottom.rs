@@ -169,6 +169,18 @@ impl MosaicApp {
             }))
     }
 
+    fn properties_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        Button::new("properties")
+            .large()
+            .icon(Glyph::Info)
+            .tooltip(tr!("menu.properties"))
+            .when(self.settings.properties_panel, ButtonVariants::primary)
+            .selected(self.settings.properties_panel)
+            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                view.toggle_properties_panel(window, cx);
+            }))
+    }
+
     /// Whether the faces of the open photo are framed on it.
     fn face_boxes_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         Button::new("face-boxes")
@@ -389,6 +401,7 @@ impl MosaicApp {
             })
             .child(self.people_button(cx))
             .child(self.tags_button(cx))
+            .child(self.properties_button(cx))
             .children(self.size_controls(window, cx))
     }
 }

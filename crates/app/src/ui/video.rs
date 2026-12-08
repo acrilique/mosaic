@@ -18,8 +18,7 @@ use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, div, px,
+    ParentElement as _, SharedString, Styled as _, TestSupportExt as _, Window, div, px,
 };
 use image::DynamicImage;
 use mosaic_library::video::{self, Facts, Probe};
@@ -158,17 +157,16 @@ impl MosaicApp {
             ..Still::default()
         });
         viewer.task = Some(cx.spawn_in(window, async move |view, cx| {
-            let (facts, meta, shown) = cx
+            let (facts, shown) = cx
                 .background_spawn(async move {
                     let facts = video::facts(&path).unwrap_or_default();
-                    let meta = mosaic_library::metadata::read(&path).unwrap_or_default();
                     let shown = tools.map(|tools| {
                         let probe = tools.probe(&path)?;
                         let first = tools.frame(&path, 0., STILL_PIXELS)?;
                         let first = images::to_render_image(DynamicImage::ImageRgb8(first));
                         Ok::<_, std::io::Error>((probe, first))
                     });
-                    (facts, meta, shown)
+                    (facts, shown)
                 })
                 .await;
             view.update_in(cx, |view, window, cx| {
@@ -179,7 +177,6 @@ impl MosaicApp {
                 let Some(still) = &mut viewer.video else {
                     return;
                 };
-                viewer.meta = meta;
                 still.facts = facts;
                 match shown {
                     Some(Ok((probe, first))) => {
@@ -478,11 +475,7 @@ impl MosaicApp {
 
     /// The panel beside a video, where a photo has its edits: Picasa
     /// had none for a video.
-    pub(super) fn render_video_panel(
-        &mut self,
-        id: PhotoId,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    pub(super) fn render_video_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.busy;
         let (shown, marked, has_clip) = self
             .viewer
@@ -537,14 +530,6 @@ impl MosaicApp {
                     .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.reset_clip(cx))),
             )
             .child(note(tr!("video.no_edits")))
-            .child(
-                div()
-                    .id("panel-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(self.render_details(id)),
-            )
     }
 
     /// The bar under a video: Play, the moment shown, how long it is,

@@ -17,7 +17,6 @@ pub(super) enum Tab {
     Basic,
     Tuning,
     Effects,
-    Info,
 }
 
 /// The sliders of the edit panel.
@@ -392,7 +391,6 @@ impl Viewer {
             id,
             image: None,
             pixels: None,
-            meta: Metadata::default(),
             failed: false,
             task: None,
             working: None,
@@ -416,6 +414,7 @@ impl Viewer {
             faces: Vec::new(),
             ignored: Vec::new(),
             video: None,
+            histogram: None,
         }
     }
 
@@ -530,20 +529,38 @@ impl MosaicApp {
         };
         let id = viewer.id;
         let pixels = edits.output_size(working.full_size.0, working.full_size.1);
+        let counted = self.settings.histogram;
         viewer.render_task = Some(cx.spawn_in(window, async move |view, cx| {
-            let image = cx
-                .background_spawn(async move { images::render_working(&working, &edits) })
+            let (image, plot) = cx
+                .background_spawn(async move {
+                    let picture = working.render(&edits);
+                    // Of the picture as it is drawn, so that the
+                    // histogram is of what is seen, edits and all.
+                    let plot = counted.then(|| properties::plot(&picture));
+                    (images::to_render_image(picture), plot)
+                })
                 .await;
             view.update_in(cx, |view, window, cx| {
+                let shown = view.settings.histogram;
+                let mut stale = Vec::new();
                 match &mut view.viewer {
                     Some(viewer) if viewer.id == id => {
-                        if let Some(old) = viewer.image.replace(image) {
-                            cx.drop_image(old, Some(window));
-                        }
+                        stale.extend(viewer.image.replace(image));
                         viewer.pixels = Some(pixels);
                         viewer.sharp = sharp;
+                        // Hidden while it was counted, it is not wanted.
+                        match plot {
+                            Some(plot) if shown => stale.extend(viewer.histogram.replace(plot)),
+                            plot => stale.extend(plot),
+                        }
                     }
-                    _ => cx.drop_image(image, Some(window)),
+                    _ => {
+                        stale.push(image);
+                        stale.extend(plot);
+                    }
+                }
+                for image in stale {
+                    cx.drop_image(image, Some(window));
                 }
                 cx.notify();
             })

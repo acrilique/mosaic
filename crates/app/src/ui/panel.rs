@@ -41,11 +41,7 @@ fn hint(text: SharedString) -> Div {
 }
 
 impl MosaicApp {
-    pub(super) fn render_edit_panel(
-        &mut self,
-        id: PhotoId,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    pub(super) fn render_edit_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let (tab, tool) = self
             .viewer
             .as_ref()
@@ -57,7 +53,6 @@ impl MosaicApp {
                 Tab::Basic => self.render_basic_fixes(cx),
                 Tab::Tuning => self.render_tuning(cx),
                 Tab::Effects => self.render_effects(cx),
-                Tab::Info => self.render_details(id).into_any_element(),
             }
         };
         let tab_button = |name: &'static str, icon: Glyph, this: Tab, tip: SharedString| {
@@ -110,12 +105,6 @@ impl MosaicApp {
                             Glyph::Sparkles,
                             Tab::Effects,
                             tr!("panel.effects"),
-                        ))
-                        .child(tab_button(
-                            "tab-info",
-                            Glyph::Info,
-                            Tab::Info,
-                            tr!("panel.info"),
                         )),
                 )
             })
@@ -129,6 +118,7 @@ impl MosaicApp {
             )
             .when(tool, |this| this.child(self.tool_buttons(cx)))
             .child(self.render_undo_redo(cx))
+            .children(self.render_histogram())
     }
 
     fn render_undo_redo(&mut self, cx: &mut Context<Self>) -> impl IntoElement {

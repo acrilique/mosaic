@@ -155,6 +155,8 @@ impl MosaicApp {
             PANEL_WIDTH
         } else if self.settings.tags_panel {
             TAGS_WIDTH
+        } else if self.settings.properties_panel {
+            properties::PANEL_WIDTH
         } else {
             0.
         }
@@ -165,6 +167,7 @@ impl MosaicApp {
         self.settings.people_panel = !self.settings.people_panel;
         if self.settings.people_panel {
             self.settings.tags_panel = false;
+            self.settings.properties_panel = false;
         } else {
             self.cancel_face_tool(window, cx);
         }
