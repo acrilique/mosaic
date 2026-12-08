@@ -70,6 +70,8 @@ menu:
     export: Export Picture to Folder…
     print: Print…
     contact_sheet: Print Contact Sheet…
+    create: Create
+    export_html: Export as HTML Page…
 toolbar:
     add_folder: Add Folder…
     filters: Filters
@@ -125,6 +127,12 @@ status:
     faces_paused:
         one: Face scan paused, %{n} picture left
         other: Face scan paused, %{n} pictures left
+    desktop: Setting the desktop background…
+    poster: Making the poster…
+    screensaver: Copying the pictures for the screensaver…
+    web: Exporting the page…
+    collage: Creating the collage…
+    movie: Creating the movie… %{percent}%
 tray:
     title: Photo Tray
     add_star: Add a star
@@ -394,6 +402,141 @@ manager:
     watched: Watched Folders
     remove_ok: Remove
     remove_question: Remove "%{folder}" from Mosaic? Its pictures stay on the disk.
+create:
+    desktop: Set as Desktop…
+    desktop_title: Set as Desktop
+    desktop_ok: Set as Desktop
+    desktop_question: Use this picture, with its edits, as the background of your desktop?
+    desktop_done: The picture is now the background of your desktop.
+    discard: Close Without Creating
+    desktop_unknown: Mosaic does not know how to set the background of this desktop. The picture is in %{file}; you can set it from your system's settings.
+    poster: Make a Poster…
+    poster_title: Make a Poster
+    poster_hint: The picture is cut into sheets, each written as a new picture beside it. Print one to a sheet of paper and put them together.
+    poster_size: Poster size
+    paper_size: Paper size
+    paper_4x6: 4 × 6
+    paper_letter: 8.5 × 11
+    overlap: Overlap tiles
+    poster_done:
+        one: '%{n} picture of the poster was written to %{folder}.'
+        other: '%{n} pictures of the poster were written to %{folder}.'
+    collage: Picture Collage…
+    screensaver: Add to Screensaver…
+    screensaver_title: Add to Screensaver
+    screensaver_album: Screensaver
+    screensaver_added:
+        one: '%{n} picture was added to the album "%{album}".'
+        other: '%{n} pictures were added to the album "%{album}".'
+    screensaver_copies:
+        one: A copy of the album's %{n} picture is in %{folder}.
+        other: Copies of the %{n} pictures of the album are in %{folder}.
+    screensaver_hint: Mosaic has no screensaver of its own. Choose that folder in the settings of your system's screensaver to have it show these pictures.
+    movie: Movie
+    movie_selection: From Selection…
+    clips: Clips
+    clips_add: Add the selected clips
+    clips_remove: Remove the selected clips
+    get_more: Get More…
+    back_to_collage: Back to Collage
+    back_to_movie: Back to Movie Maker
+collage:
+    settings: Settings
+    pile: Picture Pile
+    mosaic: Mosaic
+    frame_mosaic: Frame Mosaic
+    grid: Grid
+    contact_sheet: Contact Sheet
+    multiple_exposure: Multiple Exposure
+    grid_spacing: Grid Spacing
+    borders: Picture Borders
+    border_none: None
+    border_white: White
+    border_polaroid: Polaroid
+    background: Background Options
+    solid_colour: Solid Color
+    use_image: Use Image
+    page_format: Page Format
+    display: 'Current Display: %{width} × %{height}'
+    landscape: Landscape
+    portrait: Portrait
+    shadows: Draw Shadows
+    captions: Show Captions
+    shuffle: Shuffle Pictures
+    scramble: Scramble Collage
+    bring_to_top: Bring to Top
+    send_to_bottom: Send to Bottom
+    frame_centre: Set as Frame Center
+    set_background: Set as Background
+    remove: Remove
+    create: Create Collage
+    desktop: Desktop Background
+    discard_title: Close Collage
+    discard_question: This collage has not been created. Close it and lose what you have done?
+movie:
+    title: Movie Maker
+    tab_movie: Movie
+    tab_slide: Slide
+    audio: Audio Track
+    no_audio: No audio track
+    load: Load…
+    clear: Clear
+    truncate_audio: Truncate audio
+    fit_photos: Fit photos into audio
+    loop_photos: Loop photos to match audio
+    transition: Transition Style
+    cut: Cut
+    dissolve: Dissolve
+    pan_and_zoom: Pan and Zoom
+    wipe: Wipe
+    circle: Circle
+    rectangle: Rectangle
+    duration: Slide Duration
+    overlap: Overlap
+    dimensions: Dimensions
+    full_frame: Full frame photo crop
+    text_hint: Type the text of this slide
+    font: Font
+    background: Background color
+    template: Template
+    template_centered: Centered
+    template_top: Top
+    template_bottom: Bottom
+    template_lower_left: Lower left
+    no_slide: The movie has no slides. Add clips or a text slide.
+    add_text_slide: Add a new text slide
+    remove_slide: Remove this slide
+    create: Create Movie
+    discard_title: Close Movie Maker
+    discard_question: This movie has not been created. Close it and lose what you have done?
+    no_encoder: Creating the movie needs the program ffmpeg, which was not found on this computer. Install it and open the Movie Maker again.
+    stop: Stop
+    done: The movie was written to %{file} (%{length}).
+    not_in_library: Mosaic does not show videos, so it is not in the library.
+    play: Play Movie
+web:
+    title: Export as HTML Page
+    count:
+        one: '%{n} picture will be exported, with its edits.'
+        other: '%{n} pictures will be exported, with their edits.'
+    size: Export pictures at this size
+    original: Original size
+    title_field: Web page title
+    location: Export to folder
+    folder: Name of exported folder
+    next: Next
+    back: Back
+    template_title: Select a Web Page Template
+    two_grey: 'Template 1: 2 pages, grey background'
+    two_black: 'Template 2: 2 pages, black background'
+    one_grey: 'Template 3: 1 page, grey background'
+    one_black: 'Template 4: 1 page, black background'
+    one_white: 'Template 5: 1 page, white background'
+    xml: XML code
+    template_hint: With two pages, each small picture leads to a page for its photo. With one, the photos are under the small pictures. XML code writes
+        a list of the pictures and no page.
+    finish: Finish
+    open: Open Page
 error:
     remember_folder: 'Could not remember the folder: %{error}'
     save_change: 'Could not save the change in %{folder}: %{error}'
@@ -413,6 +556,8 @@ error:
     tags_unsupported:
         one: Tags can only be stored in JPEG files; %{n} picture was left as it was.
         other: Tags can only be stored in JPEG files; %{n} pictures were left as they were.
+    desktop: 'Could not set the desktop background: %{error}'
+    movie: 'Could not create the movie: %{error}'
 date:
     long: '%{day} %{month} %{year}'
     month:

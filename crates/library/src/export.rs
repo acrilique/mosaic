@@ -184,7 +184,7 @@ pub fn jpeg_quality(jpeg: &[u8]) -> Option<u8> {
 /// Creates `dir/name`, or if that name is taken the first of `name-1`,
 /// `name-2`… that is free. The file is created here, not just named, so
 /// that nothing else can take the name in between.
-fn create_new(dir: &Path, name: &str) -> io::Result<(std::fs::File, PathBuf)> {
+pub(crate) fn create_new(dir: &Path, name: &str) -> io::Result<(std::fs::File, PathBuf)> {
     let (stem, extension) = match name.rsplit_once('.') {
         Some((stem, extension)) if !stem.is_empty() => (stem, Some(extension)),
         _ => (name, None),
@@ -205,7 +205,7 @@ fn create_new(dir: &Path, name: &str) -> io::Result<(std::fs::File, PathBuf)> {
     }
 }
 
-fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+pub(crate) fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     let (mut file, path) = create_new(dir, name)?;
     if let Err(e) = file.write_all(bytes) {
         drop(file);
@@ -231,7 +231,7 @@ pub(crate) fn opaque(img: DynamicImage) -> RgbImage {
     })
 }
 
-fn shrink(img: DynamicImage, size: Size) -> DynamicImage {
+pub(crate) fn shrink(img: DynamicImage, size: Size) -> DynamicImage {
     match size {
         Size::LongestSide(longest) if img.width().max(img.height()) > longest.max(1) => {
             let longest = longest.max(1);
@@ -271,6 +271,68 @@ fn own_folder(to: &Path) -> io::Error {
     )
 }
 
+/// How a photo comes out of an export.
+pub(crate) enum Drawn {
+    /// As it is: nothing asked of the export changes it. With what its
+    /// contents say it is, whatever its name says.
+    Same(Option<ImageFormat>),
+    /// Drawn again, as a JPEG; with what it was.
+    Jpeg(Vec<u8>, Option<ImageFormat>),
+}
+
+/// What `dir/file_name` is exported as, with the edits the folder's ini
+/// lists for it. A photo that would come out as it is (no edits, no
+/// smaller, no watermark, the quality left alone) is not drawn again if
+/// `keeps` takes its format; any other becomes a JPEG.
+pub(crate) fn draw(
+    dir: &Path,
+    file_name: &str,
+    options: &Options,
+    keeps: impl Fn(Option<ImageFormat>) -> bool,
+) -> Result<Drawn, Failure> {
+    let meta = FolderMeta::load(dir)?;
+    let image = meta.as_ref().and_then(|meta| meta.image(file_name));
+    let edits = image.as_ref().map_or_default(Edits::from_meta);
+    if !edits.unsupported.is_empty() {
+        return Err(Failure::Unsupported(edits.unsupported));
+    }
+    let path = dir.join(file_name);
+    let fits = |size: (u32, u32)| match options.size {
+        Size::Original => true,
+        Size::LongestSide(longest) => size.0.max(size.1) <= longest,
+    };
+    if edits.is_identity() && options.quality == Quality::Automatic && options.watermark().is_none()
+    {
+        let reader = ImageReader::open(&path)?.with_guessed_format()?;
+        let format = reader.format();
+        if keeps(format) && fits(reader.into_dimensions()?) {
+            return Ok(Drawn::Same(format));
+        }
+    }
+
+    let source = std::fs::read(&path)?;
+    let (format, img) = decode_oriented(&source)?;
+    let mut rgb = opaque(shrink(edits.apply(img), options.size));
+    if let Some(text) = options.watermark() {
+        crate::text::watermark(&mut rgb, text);
+    }
+    let mut encoded = Vec::new();
+    JpegEncoder::new_with_quality(&mut encoded, options.quality.level(&source))
+        .encode_image(&rgb)?;
+    let size = rgb.dimensions();
+    drop(rgb);
+    let bytes = if format == Some(ImageFormat::Jpeg) {
+        carry_metadata(&source, &encoded, size)
+    } else {
+        let caption = image.as_ref().and_then(picasa_format::ImageMeta::caption);
+        let captioned = crate::metadata::rewrite_jpeg(&encoded, caption, &[])
+            .ok()
+            .flatten();
+        captioned.unwrap_or(encoded)
+    };
+    Ok(Drawn::Jpeg(bytes, format))
+}
+
 /// Exports `dir/file_name` into `to`, which must exist, with the edits
 /// the folder's ini lists for it.
 ///
@@ -290,66 +352,29 @@ pub fn export(
     if same_folder(dir, to) {
         return Err(own_folder(to).into());
     }
-    let meta = FolderMeta::load(dir)?;
-    let image = meta.as_ref().and_then(|meta| meta.image(file_name));
-    let edits = image.as_ref().map_or_default(Edits::from_meta);
-    if !edits.unsupported.is_empty() {
-        return Err(Failure::Unsupported(edits.unsupported));
-    }
-    let path = dir.join(file_name);
-    let fits = |size: (u32, u32)| match options.size {
-        Size::Original => true,
-        Size::LongestSide(longest) => size.0.max(size.1) <= longest,
-    };
-    if edits.is_identity()
-        && options.quality == Quality::Automatic
-        && options.watermark().is_none()
-        && fits(
-            ImageReader::open(&path)?
-                .with_guessed_format()?
-                .into_dimensions()?,
-        )
-    {
-        let (mut file, new) = create_new(to, file_name)?;
-        let copied = std::fs::File::open(&path).and_then(|mut from| io::copy(&mut from, &mut file));
-        if let Err(e) = copied {
-            drop(file);
-            let _ = std::fs::remove_file(&new);
-            return Err(e.into());
+    let (bytes, format) = match draw(dir, file_name, options, |_| true)? {
+        Drawn::Same(_) => {
+            let (mut file, new) = create_new(to, file_name)?;
+            let copied = std::fs::File::open(dir.join(file_name))
+                .and_then(|mut from| io::copy(&mut from, &mut file));
+            if let Err(e) = copied {
+                drop(file);
+                let _ = std::fs::remove_file(&new);
+                return Err(e.into());
+            }
+            return Ok(Exported {
+                path: new,
+                copied: true,
+                converted: false,
+            });
         }
-        return Ok(Exported {
-            path: new,
-            copied: true,
-            converted: false,
-        });
-    }
-
-    let source = std::fs::read(&path)?;
-    let (format, img) = decode_oriented(&source)?;
-    let mut rgb = opaque(shrink(edits.apply(img), options.size));
-    if let Some(text) = options.watermark() {
-        crate::text::watermark(&mut rgb, text);
-    }
-    let mut encoded = Vec::new();
-    JpegEncoder::new_with_quality(&mut encoded, options.quality.level(&source))
-        .encode_image(&rgb)?;
-    let size = rgb.dimensions();
-    drop(rgb);
-    let (name, bytes) = if format == Some(ImageFormat::Jpeg) {
-        (
-            file_name.to_owned(),
-            carry_metadata(&source, &encoded, size),
-        )
+        Drawn::Jpeg(bytes, format) => (bytes, format),
+    };
+    let name = if format == Some(ImageFormat::Jpeg) {
+        file_name.to_owned()
     } else {
-        let caption = image.as_ref().and_then(picasa_format::ImageMeta::caption);
-        let captioned = crate::metadata::rewrite_jpeg(&encoded, caption, &[])
-            .ok()
-            .flatten();
         let stem = Path::new(file_name).file_stem().unwrap_or_default();
-        (
-            format!("{}.jpg", stem.to_string_lossy()),
-            captioned.unwrap_or(encoded),
-        )
+        format!("{}.jpg", stem.to_string_lossy())
     };
     Ok(Exported {
         path: write_new(to, &name, &bytes)?,

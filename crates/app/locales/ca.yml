@@ -66,6 +66,8 @@ menu:
     export: Exporta la imatge a una carpeta…
     print: Imprimeix…
     contact_sheet: Imprimeix el full de contactes…
+    create: Crea
+    export_html: Exporta com a pàgina HTML…
 toolbar:
     add_folder: Afegeix una carpeta…
     filters: Filtres
@@ -121,6 +123,12 @@ status:
     faces_paused:
         one: Cerca de cares aturada, queda %{n} foto
         other: Cerca de cares aturada, queden %{n} fotos
+    desktop: S'està posant el fons de l'escriptori…
+    poster: S'està fent el pòster…
+    screensaver: S'estan copiant les imatges per a l'estalvi de pantalla…
+    web: S'està exportant la pàgina…
+    collage: S'està creant el collage…
+    movie: S'està creant la pel·lícula… %{percent}%
 tray:
     title: Safata de fotos
     add_star: Afegeix una estrella
@@ -389,6 +397,142 @@ manager:
     watched: Carpetes vigilades
     remove_ok: Treu
     remove_question: Voleu treure «%{folder}» del Mosaic? Les fotos es queden al disc.
+create:
+    desktop: Estableix com a fons d'escriptori…
+    desktop_title: Estableix com a fons d'escriptori
+    desktop_ok: Estableix com a fons
+    desktop_question: Voleu fer servir aquesta imatge, amb les seves edicions, com a fons de l'escriptori?
+    desktop_done: La imatge ja és el fons de l'escriptori.
+    discard: Tanca sense crear
+    desktop_unknown: Mosaic no sap com posar el fons d'aquest escriptori. La imatge és a %{file}; la podeu posar des de la configuració del sistema.
+    poster: Fes un pòster…
+    poster_title: Fes un pòster
+    poster_hint: La imatge es talla en fulls, i cadascun es desa com una imatge nova al seu costat. Imprimiu-ne un per full de paper i ajunteu-los.
+    poster_size: Mida del pòster
+    paper_size: Mida del paper
+    paper_4x6: 4 × 6
+    paper_letter: 8,5 × 11
+    overlap: Superposa les peces
+    poster_done:
+        one: S'ha desat %{n} imatge del pòster a %{folder}.
+        other: S'han desat %{n} imatges del pòster a %{folder}.
+    collage: Collage d'imatges…
+    screensaver: Afegeix a l'estalvi de pantalla…
+    screensaver_title: Afegeix a l'estalvi de pantalla
+    screensaver_album: Estalvi de pantalla
+    screensaver_added:
+        one: S'ha afegit %{n} imatge a l'àlbum «%{album}».
+        other: S'han afegit %{n} imatges a l'àlbum «%{album}».
+    screensaver_copies:
+        one: Hi ha una còpia de %{n} imatge de l'àlbum a %{folder}.
+        other: Hi ha còpies de les %{n} imatges de l'àlbum a %{folder}.
+    screensaver_hint: Mosaic no té cap estalvi de pantalla propi. Trieu aquesta carpeta a la configuració de l'estalvi de pantalla del sistema perquè mostri
+        aquestes imatges.
+    movie: Pel·lícula
+    movie_selection: A partir de la selecció…
+    clips: Clips
+    clips_add: Afegeix els clips seleccionats
+    clips_remove: Treu els clips seleccionats
+    get_more: Aconsegueix-ne més…
+    back_to_collage: Torna al collage
+    back_to_movie: Torna al creador de pel·lícules
+collage:
+    settings: Configuració
+    pile: Pila d'imatges
+    mosaic: Mosaic
+    frame_mosaic: Mosaic amb marc
+    grid: Graella
+    contact_sheet: Full de contactes
+    multiple_exposure: Exposició múltiple
+    grid_spacing: Espaiat de la graella
+    borders: Vores de les imatges
+    border_none: Cap
+    border_white: Blanca
+    border_polaroid: Polaroid
+    background: Opcions del fons
+    solid_colour: Color sòlid
+    use_image: Utilitza una imatge
+    page_format: Format de la pàgina
+    display: 'Pantalla actual: %{width} × %{height}'
+    landscape: Horitzontal
+    portrait: Vertical
+    shadows: Dibuixa ombres
+    captions: Mostra les llegendes
+    shuffle: Barreja les imatges
+    scramble: Remena el collage
+    bring_to_top: Porta a dalt
+    send_to_bottom: Envia a baix
+    frame_centre: Estableix com a centre del marc
+    set_background: Estableix com a fons
+    remove: Treu
+    create: Crea el collage
+    desktop: Fons d'escriptori
+    discard_title: Tanca el collage
+    discard_question: Aquest collage no s'ha creat. Voleu tancar-lo i perdre el que heu fet?
+movie:
+    title: Creador de pel·lícules
+    tab_movie: Pel·lícula
+    tab_slide: Diapositiva
+    audio: Pista d'àudio
+    no_audio: Sense pista d'àudio
+    load: Carrega…
+    clear: Esborra
+    truncate_audio: Talla l'àudio
+    fit_photos: Ajusta les fotos a l'àudio
+    loop_photos: Repeteix les fotos fins que acabi l'àudio
+    transition: Estil de transició
+    cut: Tall
+    dissolve: Fosa
+    pan_and_zoom: Panoràmica i zoom
+    wipe: Cortineta
+    circle: Cercle
+    rectangle: Rectangle
+    duration: Durada de la diapositiva
+    overlap: Superposició
+    dimensions: Dimensions
+    full_frame: Retalla les fotos a tot el quadre
+    text_hint: Escriviu el text d'aquesta diapositiva
+    font: Tipus de lletra
+    background: Color del fons
+    template: Plantilla
+    template_centered: Centrat
+    template_top: A dalt
+    template_bottom: A baix
+    template_lower_left: A baix a l'esquerra
+    no_slide: La pel·lícula no té cap diapositiva. Afegiu-hi clips o una diapositiva de text.
+    add_text_slide: Afegeix una diapositiva de text
+    remove_slide: Treu aquesta diapositiva
+    create: Crea la pel·lícula
+    discard_title: Tanca el creador de pel·lícules
+    discard_question: Aquesta pel·lícula no s'ha creat. Voleu tancar-la i perdre el que heu fet?
+    no_encoder: Per crear la pel·lícula cal el programa ffmpeg, que no s'ha trobat en aquest ordinador. Instal·leu-lo i torneu a obrir el creador de pel·lícules.
+    stop: Atura
+    done: La pel·lícula s'ha desat a %{file} (%{length}).
+    not_in_library: Mosaic no mostra vídeos, de manera que no és a la biblioteca.
+    play: Reprodueix la pel·lícula
+web:
+    title: Exporta com a pàgina HTML
+    count:
+        one: S'exportarà %{n} imatge, amb les seves edicions.
+        other: S'exportaran %{n} imatges, amb les seves edicions.
+    size: Exporta les imatges amb aquesta mida
+    original: Mida original
+    title_field: Títol de la pàgina web
+    location: Exporta a la carpeta
+    folder: Nom de la carpeta exportada
+    next: Següent
+    back: Enrere
+    template_title: Trieu una plantilla de pàgina web
+    two_grey: 'Plantilla 1: 2 pàgines, fons gris'
+    two_black: 'Plantilla 2: 2 pàgines, fons negre'
+    one_grey: 'Plantilla 3: 1 pàgina, fons gris'
+    one_black: 'Plantilla 4: 1 pàgina, fons negre'
+    one_white: 'Plantilla 5: 1 pàgina, fons blanc'
+    xml: Codi XML
+    template_hint: Amb dues pàgines, cada imatge petita porta a una pàgina per a la seva foto. Amb una, les fotos són sota les imatges petites. El codi
+        XML desa una llista de les imatges i cap pàgina.
+    finish: Finalitza
+    open: Obre la pàgina
 error:
     remember_folder: "No s'ha pogut recordar la carpeta: %{error}"
     save_change: "No s'ha pogut desar el canvi a %{folder}: %{error}"
@@ -408,6 +552,8 @@ error:
     tags_unsupported:
         one: Les etiquetes només es poden desar en fitxers JPEG; %{n} foto s'ha deixat com estava.
         other: Les etiquetes només es poden desar en fitxers JPEG; %{n} fotos s'han deixat com estaven.
+    desktop: "No s'ha pogut posar el fons de l'escriptori: %{error}"
+    movie: "No s'ha pogut crear la pel·lícula: %{error}"
 date:
     long: '%{day} %{month} de %{year}'
   # With the preposition, which changes before a vowel.

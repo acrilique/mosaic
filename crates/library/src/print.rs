@@ -383,7 +383,7 @@ fn printed(img: &RgbImage, placement: &Placement, pixels_per_point: f32) -> RgbI
 
 /// The outline of `text`, shortened until it is no wider than `room`,
 /// and its width.
-fn fitted(text: &str, height: f32, room: f32) -> Option<(tiny_skia::Path, f32)> {
+pub(crate) fn fitted(text: &str, height: f32, room: f32) -> Option<(tiny_skia::Path, f32)> {
     let mut shown: Vec<char> = text.chars().take(200).collect();
     let mut cut = false;
     loop {

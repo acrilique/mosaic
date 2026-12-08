@@ -22,6 +22,9 @@ impl MosaicApp {
     pub(super) fn render_status(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let text = if let Some(error) = &self.error {
             error.clone()
+        } else if let Some(progress) = &self.create.movie_progress {
+            let percent = progress.percent.load(std::sync::atomic::Ordering::Relaxed);
+            t!("status.movie", percent = percent).into_owned()
         } else if self.busy {
             t!(self.busy_with).into_owned()
         } else {
@@ -80,7 +83,29 @@ impl MosaicApp {
                     .when(self.error.is_some(), |this| this.text_color(color(ERROR)))
                     .child(SharedString::from(text)),
             )
+            .children(self.render_movie_stop(cx))
             .children(self.render_face_scan(cx))
+    }
+
+    /// Picasa's Back to Collage and Back to Movie Maker, in the tray
+    /// while more photos are picked for one of them.
+    fn back_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let label = if !self.create.picking {
+            return None;
+        } else if self.collage().is_some() {
+            tr!("create.back_to_collage")
+        } else {
+            tr!("create.back_to_movie")
+        };
+        Some(
+            Button::new("back-to-screen")
+                .large()
+                .primary()
+                .label(label)
+                .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                    view.back_to_screen(window, cx);
+                })),
+        )
     }
 
     /// Picasa's blue album button: the selection goes to the album picked.
@@ -350,6 +375,7 @@ impl MosaicApp {
             .child(self.slideshow_button(cx))
             .child(self.export_button(none, cx))
             .child(self.print_button(none, cx))
+            .children(self.back_button(cx))
             .child(div().flex_1())
             .when(self.viewer.is_some(), |this| {
                 this.child(self.face_boxes_button(cx))

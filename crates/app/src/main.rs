@@ -12,6 +12,9 @@ rust_i18n::i18n!("locales", fallback = "en");
 /// Pictures folder: apart from the photos, as Picasa's `Picasa/Exports`
 /// was. Not translated, or a change of language would start a second one.
 const EXPORTS: &str = "Mosaic/Exports";
+/// Beside it, what is made from the photos: as Picasa kept its
+/// `Collages` and `Movies` in a `Picasa` folder there.
+const PROJECTS: &str = "Mosaic";
 
 fn main() {
     // Folders given on the command line are shown for this run only;
@@ -46,6 +49,9 @@ fn main() {
         export_dir: dirs::picture_dir()
             .or_else(dirs::home_dir)
             .map(|pictures| pictures.join(EXPORTS)),
+        projects_dir: dirs::picture_dir()
+            .or_else(dirs::home_dir)
+            .map(|pictures| pictures.join(PROJECTS)),
         outside: std::sync::Arc::new(ui::System),
     });
 }

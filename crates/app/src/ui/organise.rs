@@ -255,7 +255,13 @@ impl MosaicApp {
         self.library.set_albums(self.albums.albums());
     }
 
-    fn save_album(&mut self, album: &Album, add: &[PhotoId], show: bool, cx: &mut Context<Self>) {
+    pub(super) fn save_album(
+        &mut self,
+        album: &Album,
+        add: &[PhotoId],
+        show: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy {
             return;
         }
@@ -696,6 +702,11 @@ impl MosaicApp {
     /// The Delete key: out of the album when looking at an album, as in
     /// Picasa, and off the disk anywhere else.
     pub(super) fn delete_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Where something is being made, Delete is about that.
+        if self.screen().is_some() {
+            self.delete_from_screen(window, cx);
+            return;
+        }
         if let Some(Key::Album(token)) = self.selection_key() {
             let targets = self.targets();
             self.remove_from_album(&token, &targets, window, cx);
@@ -871,7 +882,7 @@ impl MosaicApp {
 
 /// A day as Picasa writes an album's date: with a time and the offset
 /// from UTC, here noon so that no time zone turns it into another day.
-fn picasa_date(day: NaiveDate) -> Option<String> {
+pub(super) fn picasa_date(day: NaiveDate) -> Option<String> {
     let noon = Local
         .from_local_datetime(&day.and_hms_opt(12, 0, 0)?)
         .single()?;

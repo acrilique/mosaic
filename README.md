@@ -13,8 +13,9 @@ library previously managed by Picasa.
   them, saves edits into the files the way Picasa did, writes captions and
   tags into them, moves, renames and deletes them along with what the ini
   says of them, exports copies of them, lays them out on pages to print,
-  looks for faces in them and tells which of them look alike, and keeps an
-  on-disk thumbnail cache and an index of the library. No UI.
+  makes posters, collages, movies and web pages of them, looks for faces in
+  them and tells which of them look alike, and keeps an on-disk thumbnail
+  cache and an index of the library. No UI.
 
 - `crates/app` (`mosaic`): the window, built with gpui (through `gpui-kit`)
   and laid out like Picasa's library.
@@ -52,8 +53,10 @@ Save, by a caption or a tag, and by moving, renaming or deleting them.
 Thumbnails, the index, the faces found in the photos with what each looks
 like and which look alike, and the pages of the last print go to the user
 cache directory (`~/.cache/mosaic` on Linux); which folders are shown, the
-settings, the lists of albums and of people, the faces to ignore and what
-you said a face is not to the configuration directory (`~/.config/mosaic`).
+settings, the lists of albums and of people, the faces to ignore, what
+you said a face is not and the picture that is the desktop's background to
+the configuration directory (`~/.config/mosaic`). What the Create menu
+makes goes to `Mosaic` in your Pictures folder (see Creating, below).
 
 ## Organising
 
@@ -322,6 +325,105 @@ beside the slideshow's.
   sheets open in your PDF viewer, to be printed from there. Print them at
   actual size (100%, not "fit to page"), or the 4 × 6 will not be 4 × 6.
 
+## Creating
+
+The Create menu, between Picture and Tools as in Picasa, works on the
+selected photos, or the open one, as they look with their edits. It leaves
+the photos and the ini as they are, except that Add to Screensaver makes
+an album, as it did in Picasa. Photos with edits Mosaic cannot draw are
+left out, and said to be. What is made goes to folders in `Mosaic` in your
+Pictures folder, as Picasa's went to `Picasa` there: `Collages`, `Movies`,
+`HTML Exports` and `Screensaver`. Nothing is sent anywhere, and nothing is
+fetched.
+
+- Set as Desktop asks, then makes the photo the background of the desktop.
+  A copy of it with its edits (3840 pixels on the longer side at most) is
+  kept for that in `desktop` in the configuration directory. The copy that
+  was there is cleared away only once the desktop has taken the new one;
+  if the desktop refuses, the new copy goes instead and the old one stays.
+  How the desktop is told depends on the system. On Windows the system is
+  asked itself. On macOS System Events is, through `osascript`, for every
+  desktop. On Linux each desktop has its own program: `gsettings` for GNOME
+  (and Unity, Budgie and Pantheon), Cinnamon and MATE,
+  `plasma-apply-wallpaperimage` for KDE Plasma, `xfconf-query` for Xfce,
+  `pcmanfm-qt` and `pcmanfm` for LXQt and LXDE, `swaymsg` for sway, and
+  under X `feh` for anything else, if it is installed. On a desktop that is
+  none of these, Mosaic says where the picture is, for you to set it from
+  the system's settings; the copy before it is kept too, since it may be
+  the one you set the last time, and older ones are cleared away.
+- Make a Poster has Picasa's dialog: the poster size (200% to 1000%), the
+  paper size (4 × 6 or 8.5 × 11) and Overlap tiles. The photo is cut into
+  sheets of the paper's shape, each written beside it as a new JPEG
+  (`name_poster_1_1.jpg` is the first of the first row), to be printed one
+  to a sheet and put together. At 200% the poster is two sheets across and
+  two down, and so on; sheets the photo does not reach are not made. With
+  Overlap tiles a sixteenth of each sheet is on its neighbour too.
+- Picture Collage opens Picasa's collage screen. The Settings tab has the
+  six kinds (Picture Pile, Mosaic, Frame Mosaic, Grid, Contact Sheet,
+  Multiple Exposure), Grid Spacing, Picture Borders (none, white,
+  polaroid), the background (a colour, or one of the photos), the Page
+  Format with Current Display among its shapes, landscape or portrait,
+  Draw Shadows and Show Captions. On the right is the collage as it will
+  be made. A picture pile starts with every photo whole on the page, the
+  fewer there are the larger, and Scramble Collage scatters them so again.
+  In a picture pile a photo is dragged where it should go, and the handle
+  beside the selected one turns and sizes it; in the other kinds a photo
+  dragged onto another trades places with it. The buttons above are
+  Shuffle Pictures, Scramble Collage, Bring to Top, Send to Bottom, Set as
+  Frame Center, Set as Background and Remove (also the Delete key: the
+  photo goes back to the clips, nothing is deleted). The Clips tab lists
+  the photos to use, with a plus to put the picked ones on the collage, a
+  cross to drop them, and Get More, which shows the library to select in
+  and a Back to Collage button in the tray. Create Collage writes
+  `collage.jpg` (then `collage-1.jpg`…) into `Collages`, 3000 pixels on
+  its longer side, or the screen's own size for Current Display; the
+  folder joins the library if it is not in it, and the collage is shown
+  there. Desktop Background does the same and sets it as the desktop's.
+  Close, and the Escape key, leave the screen: at once if nothing was done
+  there, and after asking if something was, since nothing is kept of a
+  collage that is not created.
+- Add to Screensaver adds the photos to the album "Screensaver", which is
+  made if there is none of that name. Mosaic has no screensaver of its own
+  and no system can be handed an album, so it also keeps copies of the
+  album's photos, with their edits, in `Screensaver`: choose that folder in
+  the settings of your system's screensaver. The copies are brought up to
+  date each time photos are added; what else is in the folder is left
+  alone.
+- Movie > From Selection opens Picasa's Movie Maker. The Movie tab has the
+  audio track (Load, and whether the audio is cut off, the photos are made
+  to fill it, or shown again until it ends), the Transition Style (Cut,
+  Dissolve, Pan and Zoom, Wipe, Circle, Rectangle), Slide Duration,
+  Overlap, Dimensions (320 × 240 to 1080p), Show Captions and Full frame
+  photo crop. The Slide tab has the text of the slide shown, its font,
+  size, style, colours and where it goes; text too long for the frame is
+  broken into lines, and made smaller if the lines are too many or a word
+  too long, so that all of it is shown with a margin around it. The Clips
+  tab is as in the collage. Under the slide are Play, "Add a new text
+  slide" and the cross that removes a slide, then the film strip, where
+  slides are dragged into another order. A movie begins with a slide that
+  says what it is of and from when. Create Movie writes an MP4 into
+  `Movies`. Close and Escape ask first, as in the collage, if anything was
+  done to the movie.
+
+  Mosaic draws every frame itself but has nothing in it that writes video:
+  that is left to the program `ffmpeg`, if it is installed and on the
+  PATH. Without it the movie can be put together and played in the Movie
+  Maker, and Create Movie says what is missing. The status bar says how far
+  the writing is, with a button to stop it.
+- Folder > Export as HTML Page, where Picasa had it, exports the album or
+  folder being looked at in Picasa's two steps: the picture size (320, 640,
+  800 or 1024 pixels, or the original), the page's title and the folder;
+  then the template (two pages or one, on grey, black or white, or "XML
+  code"). It writes a new folder with `index.html`, the photos in `images`
+  and small pictures of them in `thumbnails`, and with two pages a
+  `target0.html`… for each photo. The pages use nothing from the network.
+  Every picture is one a browser shows: a JPEG, PNG, GIF or WebP that is
+  neither edited nor made smaller is copied as it is, and any other photo
+  is written as a JPEG. The small pictures are all JPEGs. A file ends in
+  what it holds, whatever the photo's name said, and two photos of one
+  name (`a.png` and `a.jpg`) become `a` and `a-1`, each with the small
+  picture of the same name.
+
 ## Editing
 
 The panel on the left of an open photo has Picasa's tabs:
@@ -492,6 +594,79 @@ integers where Picasa used integers. What differs, knowingly:
   an 8 × 10 on A4.
 - There are no borders around prints, and the text under them is only the
   caption or the file name, in one font and size.
+- The Create menu has Picasa's entries in Picasa's order, without those
+  for services that are gone (Publish to Blogger, the uploads) and without
+  Create a Gift CD. Movie has "From Selection" only: there is no Face
+  Movie. The collage and movie buttons Picasa also had in the tray and in
+  each folder's heading are not there.
+- Picasa's own help for these features is still to be read in the
+  Internet Archive and is what the collage screen, the Movie Maker and Add
+  to Screensaver follow. Its dialogs are described nowhere that could be
+  found, so some of what follows is from memory: that Set as Desktop asks
+  first, the poster sizes, which choice each dialog and screen starts
+  with, the lists of page formats, transitions and movie dimensions, and
+  the names of the HTML templates.
+- Set as Desktop was for Windows in Picasa. Here the picture is a JPEG,
+  and how it fills the screen is left to the desktop. Only the Linux
+  desktops listed under Creating are known; on the others the picture is
+  written and has to be set by hand; whether it was cannot be known, so
+  two pictures are kept there, the newest and the one before. A collage
+  set as the desktop is the file in `Collages` itself: move or delete it
+  and the desktop loses its picture. Telling the desktop was not tried by
+  hand on any system: the tests stop short of it, so as not to change the
+  desktop of whoever runs them.
+- A poster's sheets are the photo's own pixels, cut and not enlarged:
+  printed one to a sheet they make the poster. What Picasa named the
+  files, and how much its tiles overlapped, is not known.
+- Where each photo of a collage goes is this program's arithmetic, in all
+  six kinds: Picasa's is not documented. A grid whose rows the photos do
+  not fill leaves the last places empty. The shadows are plain, and the
+  borders have one width each.
+- The collage screen has no drafts: Close asks before a collage that was
+  worked on is lost, where Picasa kept it as a draft. A finished collage
+  cannot be opened again with Edit Collage, and there is no Reset. A photo
+  has no menu under the right button: the buttons above the collage do
+  what it did. The handle that turns and sizes a photo is beside it, where
+  Picasa had a wheel in its middle. The background colour is one of
+  fourteen, not any colour. While the screen is open it has the whole
+  window: Picasa showed it as a tab beside the library.
+- Picasa wrote a collage's size by rules that are not known; here it is
+  3000 pixels on the longer side whatever the page format.
+- Add to Screensaver ended, in Picasa, by opening Windows' own dialog with
+  Picasa's screensaver chosen in it. Mosaic has no screensaver and opens
+  no system dialog: the folder of copies is what it offers instead, and
+  pointing the system's screensaver at it is left to you. The folder
+  follows the album only when photos are added from this menu, not when
+  one is taken out of the album. Whether Picasa marked its Screensaver
+  album in the ini in any way but its name is not known: an album named
+  "Screensaver", or as this language calls it, is taken to be it.
+- A movie is an MP4 (H.264, or MPEG-4 if that is all the ffmpeg at hand
+  has, with AAC sound), 30 frames a second, where Picasa wrote WMV or MOV.
+  Writing it needs `ffmpeg`, which Mosaic does not come with: a video
+  encoder in pure Rust would have been AV1, far slower and played by
+  fewer things, and the others need a C compiler to build.
+- Mosaic knows nothing of videos: a movie is made of photos only, and the
+  finished movie is not shown in the library. It is opened with the
+  system's player from the dialog that says it is done.
+- The Movie Maker has no drafts (Close asks, as in the collage) and no
+  Edit Movie, no full screen preview, no YouTube, and the preview has no
+  sound. Six transitions are
+  drawn; Picasa had more. Where Pan and Zoom takes a photo is this
+  program's. The text of a slide is typed as one line, and goes in one
+  of four places that are not Picasa's templates. What Picasa did with
+  text too long for the frame could not be found out: here it is broken
+  into lines between words first, and only then made smaller. The first
+  slide has the title and the date of the first photo as one text.
+- The pages of Export as HTML Page are this program's own: what Picasa's
+  templates looked like, beyond one or two pages on grey, black or white,
+  is not known. Of its XML only the `itemName` of each picture and the
+  `images` folder were seen (in a script others wrote to read it); the
+  other fields are a guess. Picasa wrote every picture as a JPEG; here
+  those a browser shows as they are (PNG, GIF, WebP) stay what they were
+  when nothing changes them. A folder of that name already there is not
+  written into: the new one gets a number. Picasa kept these in `Picasa
+  HTML Exports` in the home folder; here they are with the rest in
+  Pictures.
 
 The UI tests drive the real window headlessly. To also save pictures of it:
 

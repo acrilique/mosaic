@@ -12,6 +12,10 @@ mod alike;
 #[cfg(test)]
 mod alike_tests;
 mod bottom;
+mod collage;
+mod create;
+#[cfg(test)]
+mod create_tests;
 mod dialogs;
 mod edit;
 mod export;
@@ -19,6 +23,7 @@ mod export;
 mod export_tests;
 mod folders;
 mod library;
+mod movie;
 mod organise;
 #[cfg(test)]
 mod organise_tests;
@@ -290,6 +295,9 @@ pub struct MosaicApp {
     export_dir: Option<PathBuf>,
     /// Where the sheets of the last print are written.
     print_dir: PathBuf,
+    /// What the Create menu keeps: where things go, and the collage or
+    /// the movie being made.
+    create: create::State,
     outside: Arc<dyn Outside>,
     /// What the last export or print said when it ended.
     report: Option<Vec<String>>,
@@ -340,6 +348,9 @@ pub struct Config {
     pub watch: bool,
     /// Where exports go until the user chooses a place.
     pub export_dir: Option<PathBuf>,
+    /// Where collages, movies and exported pages go, each in a folder
+    /// of its own.
+    pub projects_dir: Option<PathBuf>,
     /// The printers, and the programs files are opened with.
     pub outside: Arc<dyn Outside>,
 }
@@ -387,6 +398,9 @@ pub fn run(config: Config) {
 /// app's. A field and an open menu pass on the keys they have no use
 /// for, and the app is above both.
 const PLAIN: &str = "Mosaic && !Input && !PopupMenu";
+/// The same while a collage or a movie is being made: their screens
+/// have fields and menus too, and far fewer keys.
+const CREATING: &str = "Create && !Input && !PopupMenu";
 
 /// Theme and keys, shared by the app and its tests.
 pub fn init(cx: &mut App) {
@@ -427,6 +441,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-4", Slideshow, Some("Mosaic")),
         // With the photo alone on the screen only these keys do anything:
         // nothing shows what Delete or Ctrl+H would have done.
+        KeyBinding::new("escape", Back, Some(CREATING)),
+        KeyBinding::new("delete", Delete, Some(CREATING)),
         KeyBinding::new("escape", Back, Some("Show")),
         KeyBinding::new("left", Previous, Some("Show")),
         KeyBinding::new("right", Next, Some("Show")),
@@ -468,6 +484,7 @@ impl MosaicApp {
         let state_file = |name: &str| config.state_dir.as_ref().map(|dir| dir.join(name));
         let settings_file = state_file("settings.ini");
         let settings = settings_file.as_deref().map_or_default(Settings::load);
+        let create = create::State::new(&config);
         let mut view = MosaicApp {
             focus,
             roots: config.roots,
@@ -518,6 +535,7 @@ impl MosaicApp {
             print_dialog: None,
             export_dir: config.export_dir,
             print_dir: config.cache_dir.join("print"),
+            create,
             outside: config.outside,
             report: None,
             generation: 0,
@@ -1468,9 +1486,22 @@ impl MosaicApp {
 }
 
 impl MosaicApp {
+    /// Which of the sets of keys bound in [`init`] the window answers to.
+    fn key_context(making: bool, alone: bool) -> &'static str {
+        if making {
+            "Create"
+        } else if alone {
+            "Show"
+        } else {
+            "Mosaic"
+        }
+    }
+
     /// Escape leaves a tool before it leaves the picture.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.show.is_some() {
+        if self.screen().is_some() {
+            self.leave_screen(window, cx);
+        } else if self.show.is_some() {
             self.leave_show(window, cx);
         } else if self.viewer.as_ref().is_some_and(|v| v.tool.is_some()) {
             self.cancel_tool(window, cx);
@@ -1485,7 +1516,11 @@ impl Render for MosaicApp {
         self.thumbs.begin_frame();
         self.alike.begin_frame();
         let alone = self.show.is_some() && self.viewer.is_some();
-        let body = if alone {
+        let screen = self.screen();
+        let making = screen.is_some();
+        let body = if let Some(screen) = screen {
+            screen.into_any_element()
+        } else if alone {
             self.render_show(window, cx).into_any_element()
         } else if self.viewer.is_some() {
             self.render_viewer(window, cx).into_any_element()
@@ -1495,7 +1530,7 @@ impl Render for MosaicApp {
 
         v_flex()
             .id("mosaic")
-            .key_context(if alone { "Show" } else { "Mosaic" })
+            .key_context(Self::key_context(making, alone))
             .track_focus(&self.focus)
             .size_full()
             .bg(if alone { rgb(0x000000) } else { color(CHROME) })
@@ -1570,14 +1605,14 @@ impl Render for MosaicApp {
             .on_action(cx.listener(|view, _: &RotateCounterClockwise, window, cx| {
                 view.rotate(3, window, cx);
             }))
-            .when(!alone, |this| {
+            .when(!alone && !making, |this| {
                 this.child(self.render_menu_bar(cx))
                     .child(self.render_toolbar(cx))
             })
             .child(body)
-            .when(!alone, |this| {
-                this.child(self.render_status(cx))
-                    .child(self.render_tray(window, cx))
+            .when(!alone, |this| this.child(self.render_status(cx)))
+            .when(!alone && !making, |this| {
+                this.child(self.render_tray(window, cx))
             })
     }
 }

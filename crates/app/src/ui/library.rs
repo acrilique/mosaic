@@ -29,12 +29,12 @@ type Run = Box<dyn Fn(&mut MosaicApp, &mut Window, &mut Context<MosaicApp>)>;
 
 const SIDEBAR_ROW: f32 = 24.;
 
-fn menu_button(id: &'static str, label: SharedString) -> Button {
+pub(super) fn menu_button(id: &'static str, label: SharedString) -> Button {
     Button::new(id).ghost().small().label(label)
 }
 
 /// A menu entry that runs `run` on the window's view.
-fn menu_item(
+pub(super) fn menu_item(
     view: &Entity<MosaicApp>,
     label: SharedString,
     run: fn(&mut MosaicApp, &mut Window, &mut Context<MosaicApp>),
@@ -58,6 +58,7 @@ impl MosaicApp {
             .child(self.view_menu(&view))
             .child(self.folder_menu(&view))
             .child(self.picture_menu(&view, has_targets))
+            .child(self.create_menu(&view))
             .child(menu_button("menu-tools", tr!("menu.tools")).dropdown_menu({
                 let view = view.clone();
                 let detecting = self.settings.face_detection;
@@ -269,6 +270,10 @@ impl MosaicApp {
                             MosaicApp::contact_sheet_dialog,
                         )
                         .disabled(current.is_none() || busy),
+                    )
+                    .item(
+                        menu_item(&view, tr!("menu.export_html"), MosaicApp::web_dialog)
+                            .disabled(current.is_none() || busy),
                     )
                     .separator();
                 Self::collection_items(menu, &view, current.as_ref())

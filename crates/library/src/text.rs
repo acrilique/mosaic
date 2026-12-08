@@ -136,9 +136,8 @@ impl ttf_parser::OutlineBuilder for Glyphs {
     }
 }
 
-/// The caption's outline, with its top left corner at the origin, and its
-/// width and height.
-fn shape(block: &TextBlock, height: f32) -> Option<(Path, f32, f32)> {
+/// Runs `with` on the font a caption is drawn in.
+fn with_face<T>(block: &TextBlock, with: impl FnOnce(&ttf_parser::Face) -> Option<T>) -> Option<T> {
     let id = find(block)?;
     fonts().with_face_data(id, |data, index| {
         let mut face = ttf_parser::Face::parse(data, index).ok()?;
@@ -147,6 +146,57 @@ fn shape(block: &TextBlock, height: f32) -> Option<(Path, f32, f32)> {
             ttf_parser::Tag::from_bytes(b"wght"),
             block.style.weight as f32,
         );
+        with(&face)
+    })?
+}
+
+/// What it takes to break a caption into lines: all in lines' heights,
+/// so that it holds at any size.
+pub(crate) struct Setting {
+    /// How wide each word is.
+    pub widths: Vec<f32>,
+    /// How wide the space between two words is.
+    pub space: f32,
+    /// How far under a line the next one is.
+    pub advance: f32,
+    /// How far the outline reaches past the letters, on each side.
+    pub outline: f32,
+}
+
+/// How `words` are set in a caption's font: [`shape`] sets them so.
+pub(crate) fn setting(block: &TextBlock, words: &[&str]) -> Option<Setting> {
+    with_face(block, |face| {
+        let (ascender, descender) = (f32::from(face.ascender()), f32::from(face.descender()));
+        let tall = ascender - descender;
+        if tall <= 0.0 {
+            return None;
+        }
+        let advance = |c: char| {
+            face.glyph_index(c)
+                .and_then(|glyph| face.glyph_hor_advance(glyph))
+                .map_or(0.0, f32::from)
+                / tall
+        };
+        Some(Setting {
+            widths: words
+                .iter()
+                .map(|word| word.chars().map(advance).sum())
+                .collect(),
+            space: advance(' '),
+            advance: (tall + f32::from(face.line_gap())) / tall,
+            outline: if block.style.has_outline() {
+                block.style.outline_width * OUTLINE / 2.0
+            } else {
+                0.0
+            },
+        })
+    })
+}
+
+/// The caption's outline, with its top left corner at the origin, and its
+/// width and height.
+fn shape(block: &TextBlock, height: f32) -> Option<(Path, f32, f32)> {
+    with_face(block, |face| {
         let (ascender, descender) = (f32::from(face.ascender()), f32::from(face.descender()));
         let line = ascender - descender + f32::from(face.line_gap());
         let scale = height / (ascender - descender);
@@ -199,7 +249,7 @@ fn shape(block: &TextBlock, height: f32) -> Option<(Path, f32, f32)> {
         #[expect(clippy::cast_precision_loss, reason = "a number of lines")]
         let total = (ascender - descender) * scale + (lines.len() - 1) as f32 * line * scale;
         Some((glyphs.path.finish()?, width, total))
-    })?
+    })
 }
 
 /// One line in the default font, `height` tall, with its top left corner

@@ -29,6 +29,64 @@ pub(super) struct Fixture {
 pub(super) struct Recorded {
     pub printed: Mutex<Vec<(PathBuf, String, Paper)>>,
     pub opened: Mutex<Vec<PathBuf>>,
+    /// The pictures the desktop was told to show.
+    pub desktops: Mutex<Vec<PathBuf>>,
+    /// What telling the desktop gives, when not that it worked.
+    pub desktop_fails: Mutex<Option<std::io::ErrorKind>>,
+    /// The movies asked for, and how many frames each was given.
+    pub movies: Arc<Mutex<Vec<(mosaic_library::movie::Spec, usize)>>>,
+    /// As on a computer without ffmpeg.
+    pub no_encoder: std::sync::atomic::AtomicBool,
+}
+
+/// Stands in for ffmpeg: counts the frames and writes a file that is no
+/// movie.
+struct Filming(Arc<Mutex<Vec<(mosaic_library::movie::Spec, usize)>>>);
+
+struct Reel {
+    movies: Arc<Mutex<Vec<(mosaic_library::movie::Spec, usize)>>>,
+    spec: mosaic_library::movie::Spec,
+    to: PathBuf,
+    frames: usize,
+}
+
+impl mosaic_library::movie::Encoder for Filming {
+    fn extension(&self) -> &'static str {
+        "mp4"
+    }
+
+    fn audio_seconds(&self, _: &Path) -> std::io::Result<f32> {
+        Ok(30.)
+    }
+
+    fn start(
+        &self,
+        spec: &mosaic_library::movie::Spec,
+        to: &Path,
+    ) -> std::io::Result<Box<dyn mosaic_library::movie::Sink>> {
+        Ok(Box::new(Reel {
+            movies: self.0.clone(),
+            spec: spec.clone(),
+            to: to.to_owned(),
+            frames: 0,
+        }))
+    }
+}
+
+impl mosaic_library::movie::Sink for Reel {
+    fn frame(&mut self, pixels: &[u8]) -> std::io::Result<()> {
+        assert_eq!(
+            pixels.len(),
+            (self.spec.size.0 * self.spec.size.1 * 3) as usize
+        );
+        self.frames += 1;
+        Ok(())
+    }
+
+    fn finish(self: Box<Self>) -> std::io::Result<()> {
+        self.movies.lock().unwrap().push((self.spec, self.frames));
+        std::fs::write(&self.to, b"movie")
+    }
 }
 
 impl Outside for Recorded {
@@ -47,6 +105,19 @@ impl Outside for Recorded {
 
     fn open(&self, path: &Path, _: &mut App) {
         self.opened.lock().unwrap().push(path.to_owned());
+    }
+
+    fn set_desktop(&self, picture: &Path) -> std::io::Result<()> {
+        self.desktops.lock().unwrap().push(picture.to_owned());
+        match *self.desktop_fails.lock().unwrap() {
+            Some(kind) => Err(std::io::Error::new(kind, "no")),
+            None => Ok(()),
+        }
+    }
+
+    fn movie_encoder(&self) -> Option<Arc<dyn mosaic_library::movie::Encoder>> {
+        let none = self.no_encoder.load(std::sync::atomic::Ordering::Relaxed);
+        (!none).then(|| Arc::new(Filming(self.movies.clone())) as _)
     }
 }
 
@@ -162,6 +233,7 @@ impl Fixture {
         )
         .unwrap();
         let exports = dir.join("exports");
+        let projects = dir.join("projects");
         let outside = Arc::new(Recorded::default());
         let shared = outside.clone();
         let opening = cx.update(|cx| {
@@ -185,6 +257,7 @@ impl Fixture {
                         picasa_dirs: vec![picasa],
                         watch,
                         export_dir: Some(exports),
+                        projects_dir: Some(projects),
                         outside: shared,
                     };
                     cx.new(|cx| MosaicApp::new(config, window, cx))

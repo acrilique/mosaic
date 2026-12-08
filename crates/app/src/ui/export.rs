@@ -14,7 +14,7 @@ use gpui_kit::{
     AppContext as _, ClickEvent, Context, FontWeight, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Window, div, px,
 };
-use mosaic_library::export::{self, Failure, Quality, SIZES, Size};
+use mosaic_library::export::{self, Quality, SIZES, Size};
 
 use super::dialogs::{Form, field, note};
 use super::*;
@@ -448,16 +448,8 @@ impl MosaicApp {
         if converted > 0 {
             lines.push(i18n::plural("export.converted", converted as u64));
         }
-        for (path, failure) in &report.skipped {
-            let file = path.file_name().unwrap_or_default().to_string_lossy();
-            lines.push(match failure {
-                Failure::Unsupported(edits) => {
-                    let edits: Vec<String> = edits.iter().map(|e| edit::edit_name(e)).collect();
-                    t!("export.unsupported", file = file, edits = edits.join(", ")).into_owned()
-                }
-                Failure::Other(error) => t!("error.file", file = file, error = error).into_owned(),
-            });
-        }
+        let skipped = report.skipped.iter();
+        lines.extend(skipped.map(|(path, failure)| create::failure_line(path, failure)));
         let shown = (!report.exported.is_empty()).then(|| (tr!("export.show"), to.to_owned()));
         self.report_dialog(tr!("export.title"), lines, shown, window, cx);
     }

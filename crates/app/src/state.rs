@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use mosaic_library::export::{Quality, Size};
 use mosaic_library::likeness::{self, Thresholds};
 use mosaic_library::print::{Fit, Label, Layout, Paper};
+use mosaic_library::{collage, movie, poster, web};
 use picasa_format::{Album, FolderMeta, IniDocument, Rect64};
 
 use crate::model::{FolderSort, FolderView, Ignored, PhotoSort, Refusal, View};
@@ -168,6 +169,250 @@ fn local_paper() -> Paper {
     }
 }
 
+/// What Export as HTML Page was last set to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebSettings {
+    /// The folder the exported folders are made in.
+    pub location: Option<PathBuf>,
+    pub size: Size,
+    pub template: web::Template,
+}
+
+impl Default for WebSettings {
+    fn default() -> Self {
+        let options = web::Options::default();
+        WebSettings {
+            location: None,
+            size: options.size,
+            template: options.template,
+        }
+    }
+}
+
+/// What the dialogs and screens of the Create menu were last set to. Of
+/// a collage, not a photo used as its background; of a movie, not its
+/// audio track: those are about the photos and the film in hand.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CreateSettings {
+    pub poster: poster::Options,
+    pub web: WebSettings,
+    pub collage: collage::Settings,
+    pub movie: movie::Settings,
+}
+
+const STYLES: [(collage::Style, &str); 6] = [
+    (collage::Style::PicturePile, "pile"),
+    (collage::Style::Mosaic, "mosaic"),
+    (collage::Style::FrameMosaic, "frame"),
+    (collage::Style::Grid, "grid"),
+    (collage::Style::ContactSheet, "contact"),
+    (collage::Style::MultipleExposure, "exposure"),
+];
+
+const BORDERS: [(collage::Border, &str); 3] = [
+    (collage::Border::None, "none"),
+    (collage::Border::White, "white"),
+    (collage::Border::Polaroid, "polaroid"),
+];
+
+/// The screen's own shape is kept without its size, which is asked of
+/// the screen each time.
+const FORMATS: [(collage::Format, &str); 10] = [
+    (collage::Format::Display(0, 0), "display"),
+    (collage::Format::Square, "square"),
+    (collage::Format::FourBySix, "4x6"),
+    (collage::Format::FiveBySeven, "5x7"),
+    (collage::Format::EightByTen, "8x10"),
+    (collage::Format::Standard, "4:3"),
+    (collage::Format::Widescreen, "16:10"),
+    (collage::Format::Hd, "16:9"),
+    (collage::Format::A4, "a4"),
+    (collage::Format::Letter, "letter"),
+];
+
+const TEMPLATES: [(web::Template, &str); 6] = [
+    (web::Template::TwoPageGrey, "two-grey"),
+    (web::Template::TwoPageBlack, "two-black"),
+    (web::Template::OnePageGrey, "one-grey"),
+    (web::Template::OnePageBlack, "one-black"),
+    (web::Template::OnePageWhite, "one-white"),
+    (web::Template::Xml, "xml"),
+];
+
+const TRANSITIONS: [(movie::Transition, &str); 6] = [
+    (movie::Transition::Cut, "cut"),
+    (movie::Transition::Dissolve, "dissolve"),
+    (movie::Transition::PanAndZoom, "pan-zoom"),
+    (movie::Transition::Wipe, "wipe"),
+    (movie::Transition::Circle, "circle"),
+    (movie::Transition::Rectangle, "rectangle"),
+];
+
+fn by_id<T: Copy>(table: &[(T, &str)], id: Option<&str>) -> Option<T> {
+    let found = table.iter().find(|(_, known)| Some(*known) == id);
+    found.map(|(value, _)| *value)
+}
+
+fn id_of<T: PartialEq>(table: &[(T, &'static str)], value: &T) -> &'static str {
+    let found = table.iter().find(|(known, _)| known == value);
+    found.map_or("", |(_, id)| id)
+}
+
+fn hex_colour(text: &str) -> Option<[u8; 3]> {
+    let value = u32::from_str_radix(text, 16)
+        .ok()
+        .filter(|_| text.len() == 6)?;
+    let [_, red, green, blue] = value.to_be_bytes();
+    Some([red, green, blue])
+}
+
+const POSTER: &str = "Poster";
+const WEB: &str = "Web";
+const COLLAGE: &str = "Collage";
+const MOVIE: &str = "Movie";
+
+impl CreateSettings {
+    fn load(doc: &IniDocument) -> Self {
+        let said = |section: &str, key: &str| doc.section(section).and_then(|s| s.get(key));
+        let yes = |section: &str, key: &str, otherwise: bool| {
+            said(section, key).map_or(otherwise, |value| value == "yes")
+        };
+        let part = |section: &str, key: &str, otherwise: f32| {
+            let number = said(section, key).and_then(|value| value.parse::<f32>().ok());
+            number
+                .filter(|n| (0.0..=1.0).contains(n))
+                .unwrap_or(otherwise)
+        };
+        let defaults = CreateSettings::default();
+        let (poster, collage, movie) = (defaults.poster, defaults.collage, defaults.movie);
+        let frame = said(MOVIE, "size").and_then(|size| {
+            let (width, height) = size.split_once('x')?;
+            let size = (width.parse().ok()?, height.parse().ok()?);
+            movie::DIMENSIONS.contains(&size).then_some(size)
+        });
+        CreateSettings {
+            poster: poster::Options {
+                percent: said(POSTER, "size")
+                    .and_then(|size| size.parse().ok())
+                    .filter(|size| poster::SIZES.contains(size))
+                    .unwrap_or(poster.percent),
+                paper: match said(POSTER, "paper") {
+                    Some("4x6") => poster::Paper::FourBySix,
+                    Some("letter") => poster::Paper::Letter,
+                    _ => poster.paper,
+                },
+                overlap: yes(POSTER, "overlap", poster.overlap),
+            },
+            web: WebSettings {
+                location: said(WEB, "location")
+                    .filter(|location| !location.is_empty())
+                    .map(PathBuf::from),
+                size: match said(WEB, "size") {
+                    Some("original") => Size::Original,
+                    Some(size) => size
+                        .parse()
+                        .ok()
+                        .filter(|size| web::SIZES.contains(size))
+                        .map_or(defaults.web.size, Size::LongestSide),
+                    None => defaults.web.size,
+                },
+                template: by_id(&TEMPLATES, said(WEB, "template")).unwrap_or_default(),
+            },
+            collage: collage::Settings {
+                style: by_id(&STYLES, said(COLLAGE, "style")).unwrap_or(collage.style),
+                border: by_id(&BORDERS, said(COLLAGE, "border")).unwrap_or(collage.border),
+                background: said(COLLAGE, "background")
+                    .and_then(hex_colour)
+                    .map_or(collage.background, collage::Background::Colour),
+                format: by_id(&FORMATS, said(COLLAGE, "format")).unwrap_or(collage.format),
+                orientation: if said(COLLAGE, "orientation") == Some("portrait") {
+                    collage::Orientation::Portrait
+                } else {
+                    collage::Orientation::Landscape
+                },
+                shadows: yes(COLLAGE, "shadows", collage.shadows),
+                captions: yes(COLLAGE, "captions", collage.captions),
+                spacing: part(COLLAGE, "spacing", collage.spacing),
+            },
+            movie: movie::Settings {
+                transition: by_id(&TRANSITIONS, said(MOVIE, "transition"))
+                    .unwrap_or(movie.transition),
+                seconds: said(MOVIE, "seconds")
+                    .and_then(|seconds| seconds.parse().ok())
+                    .filter(|seconds| movie::SECONDS.contains(seconds))
+                    .unwrap_or(movie.seconds),
+                overlap: part(MOVIE, "overlap", movie.overlap),
+                size: frame.unwrap_or(movie.size),
+                captions: yes(MOVIE, "captions", movie.captions),
+                full_frame: yes(MOVIE, "full_frame", movie.full_frame),
+                audio: None,
+                sync: movie.sync,
+            },
+        }
+    }
+
+    fn save(&self, doc: &mut IniDocument) {
+        let yes_no = |on: bool| if on { "yes" } else { "no" };
+        let section = doc.section_or_insert(POSTER);
+        section.set("size", &self.poster.percent.to_string());
+        section.set(
+            "paper",
+            match self.poster.paper {
+                poster::Paper::FourBySix => "4x6",
+                poster::Paper::Letter => "letter",
+            },
+        );
+        section.set("overlap", yes_no(self.poster.overlap));
+
+        let section = doc.section_or_insert(WEB);
+        let location = self.web.location.as_ref();
+        section.set(
+            "location",
+            &location.map_or_default(|l| l.to_string_lossy().into_owned()),
+        );
+        section.set(
+            "size",
+            &match self.web.size {
+                Size::Original => "original".to_owned(),
+                Size::LongestSide(longest) => longest.to_string(),
+            },
+        );
+        section.set("template", id_of(&TEMPLATES, &self.web.template));
+
+        let collage = &self.collage;
+        let section = doc.section_or_insert(COLLAGE);
+        section.set("style", id_of(&STYLES, &collage.style));
+        section.set("border", id_of(&BORDERS, &collage.border));
+        if let collage::Background::Colour([red, green, blue]) = collage.background {
+            section.set("background", &format!("{red:02x}{green:02x}{blue:02x}"));
+        }
+        let format = match collage.format {
+            collage::Format::Display(..) => collage::Format::Display(0, 0),
+            format => format,
+        };
+        section.set("format", id_of(&FORMATS, &format));
+        section.set(
+            "orientation",
+            match collage.orientation {
+                collage::Orientation::Landscape => "landscape",
+                collage::Orientation::Portrait => "portrait",
+            },
+        );
+        section.set("shadows", yes_no(collage.shadows));
+        section.set("captions", yes_no(collage.captions));
+        section.set("spacing", &format!("{:.2}", collage.spacing));
+
+        let movie = &self.movie;
+        let section = doc.section_or_insert(MOVIE);
+        section.set("transition", id_of(&TRANSITIONS, &movie.transition));
+        section.set("seconds", &format!("{:.1}", movie.seconds));
+        section.set("overlap", &format!("{:.2}", movie.overlap));
+        section.set("size", &format!("{}x{}", movie.size.0, movie.size.1));
+        section.set("captions", yes_no(movie.captions));
+        section.set("full_frame", yes_no(movie.full_frame));
+    }
+}
+
 const LAYOUTS: [(Layout, &str); 7] = [
     (Layout::Wallet, "wallet"),
     (Layout::ThreeByFive, "3.5x5"),
@@ -199,6 +444,7 @@ pub struct Settings {
     pub slideshow_seconds: u8,
     pub export: ExportSettings,
     pub print: PrintSettings,
+    pub create: CreateSettings,
 }
 
 /// The display times Picasa's slideshow offered.
@@ -216,6 +462,7 @@ impl Default for Settings {
             slideshow_seconds: 3,
             export: ExportSettings::default(),
             print: PrintSettings::default(),
+            create: CreateSettings::default(),
         }
     }
 }
@@ -313,6 +560,7 @@ impl Settings {
                     .filter(|printer| !printer.is_empty())
                     .map(str::to_owned),
             },
+            create: CreateSettings::load(&doc),
         }
     }
 
@@ -394,6 +642,7 @@ impl Settings {
             },
         );
         section.set("printer", self.print.printer.as_deref().unwrap_or_default());
+        self.create.save(&mut doc);
         write_whole(file, &doc.to_bytes())
     }
 }
@@ -862,6 +1111,37 @@ mod tests {
                 fit: Fit::Crop,
                 label: Label::FileName,
                 printer: Some("Office_Laser".to_owned()),
+            },
+            create: CreateSettings {
+                poster: poster::Options {
+                    percent: 500,
+                    paper: poster::Paper::FourBySix,
+                    overlap: true,
+                },
+                web: WebSettings {
+                    location: Some(PathBuf::from("/srv/web")),
+                    size: Size::Original,
+                    template: web::Template::Xml,
+                },
+                collage: collage::Settings {
+                    style: collage::Style::FrameMosaic,
+                    border: collage::Border::Polaroid,
+                    background: collage::Background::Colour([16, 32, 255]),
+                    format: collage::Format::Display(0, 0),
+                    orientation: collage::Orientation::Portrait,
+                    shadows: false,
+                    captions: true,
+                    spacing: 0.75,
+                },
+                movie: movie::Settings {
+                    transition: movie::Transition::Wipe,
+                    seconds: 6.5,
+                    overlap: 0.25,
+                    size: (1280, 720),
+                    captions: true,
+                    full_frame: true,
+                    ..movie::Settings::default()
+                },
             },
         };
         settings.save(&file).unwrap();

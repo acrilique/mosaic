@@ -180,7 +180,7 @@ fn write_jpeg(path: &Path, img: &image::RgbImage) -> ImageResult<()> {
 
 /// FNV-1a. Unlike the standard library's hasher it is guaranteed to give the
 /// same result across Rust versions, which a persistent cache needs.
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for &b in bytes {
         hash ^= u64::from(b);

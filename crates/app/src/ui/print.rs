@@ -42,6 +42,10 @@ pub trait Outside: Send + Sync {
     fn print(&self, pdf: &Path, printer: &str, paper: Paper, title: &str) -> io::Result<()>;
     /// Opens a file or a folder with what the system uses for it.
     fn open(&self, path: &Path, cx: &mut App);
+    /// Makes a picture the background of the desktop.
+    fn set_desktop(&self, picture: &Path) -> io::Result<()>;
+    /// What can write a movie as a video file, if the computer has it.
+    fn movie_encoder(&self) -> Option<Arc<dyn mosaic_library::movie::Encoder>>;
 }
 
 pub struct System;
@@ -57,6 +61,16 @@ impl Outside for System {
 
     fn open(&self, path: &Path, cx: &mut App) {
         cx.open_with_system(path);
+    }
+
+    fn set_desktop(&self, picture: &Path) -> io::Result<()> {
+        mosaic_library::desktop::set(picture)
+    }
+
+    fn movie_encoder(&self) -> Option<Arc<dyn mosaic_library::movie::Encoder>> {
+        // Whichever ffmpeg the PATH leads to; none comes with the app.
+        let found = mosaic_library::movie::Ffmpeg::find(Path::new("ffmpeg"))?;
+        Some(Arc::new(found))
     }
 }
 
@@ -492,29 +506,7 @@ impl MosaicApp {
         }
         // A photo with an edit that is not drawn here would be printed
         // as Picasa never showed it: it is left out, and said to be.
-        let (drawn, held_back): (Vec<PhotoId>, Vec<PhotoId>) = targets
-            .iter()
-            .partition(|&&id| self.library.info(id).edits.unsupported.is_empty());
-        let photos: Vec<print::Photo> = drawn
-            .iter()
-            .map(|&id| {
-                let info = self.library.info(id);
-                print::Photo {
-                    path: self.library.photo(id).path.clone(),
-                    edits: info.edits.clone(),
-                    caption: info.caption.clone(),
-                }
-            })
-            .collect();
-        let held_back: Vec<String> = held_back
-            .iter()
-            .map(|&id| {
-                let edits = self.library.info(id).edits.unsupported.iter();
-                let edits: Vec<String> = edits.map(|name| edit::edit_name(name)).collect();
-                let file = &self.library.photo(id).file_name;
-                t!("export.unsupported", file = file, edits = edits.join(", ")).into_owned()
-            })
-            .collect();
+        let (photos, held_back) = self.drawable(targets);
         let remembered = self.settings.print.clone();
         let mut options = print::Options {
             paper: remembered.paper,

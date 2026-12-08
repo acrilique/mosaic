@@ -1,3 +1,5 @@
+pub mod collage;
+pub mod desktop;
 pub mod detect;
 pub mod export;
 pub mod facecache;
@@ -6,16 +8,20 @@ pub mod files;
 pub mod index;
 pub mod likeness;
 pub mod metadata;
+pub mod movie;
 pub mod ops;
 mod pdf;
+pub mod poster;
 pub mod print;
 pub mod recognise;
 pub mod render;
 pub mod save;
 pub mod scan;
+pub mod screensaver;
 pub mod text;
 pub mod thumbs;
 pub mod watch;
+pub mod web;
 
 pub use facecache::FaceCache;
 pub use metadata::Metadata;
