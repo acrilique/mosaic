@@ -2,6 +2,7 @@ mod i18n;
 mod images;
 mod model;
 mod state;
+mod tray;
 mod ui;
 
 use std::path::PathBuf;

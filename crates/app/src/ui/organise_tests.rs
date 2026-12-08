@@ -327,14 +327,14 @@ fn photos_are_renamed_moved_hidden_and_deleted() {
 
     // Hidden photos are not shown until asked for.
     fx.select("Varis", &[0]);
-    fx.act(|window, cx| window.press("ctrl-h", cx));
+    fx.update(|view, window, cx| view.set_hidden(true, window, cx));
     assert_eq!(fx.section("Varis", "foto_03.jpg"), "hidden=yes\r\n");
     assert_eq!(fx.shown("Varis").len(), 5);
     fx.update(|view, _, cx| view.change_view(cx, |v| v.show_hidden = true));
     assert_eq!(fx.shown("Varis").len(), 6);
     fx.shot("19-hidden");
     fx.select("Varis", &[0]);
-    fx.act(|window, cx| window.press("ctrl-shift-h", cx));
+    fx.update(|view, window, cx| view.set_hidden(false, window, cx));
     assert_eq!(fx.section("Varis", "foto_03.jpg"), "");
 
     // Delete asks, then sends to the trash.
@@ -375,7 +375,7 @@ fn the_viewer_follows_what_happens_to_its_photo() {
     assert!(fx.photo("Varis", "Gat.jpg").is_file());
 
     // Hidden, it makes way for the next one.
-    fx.act(|window, cx| window.press("ctrl-h", cx));
+    fx.update(|view, window, cx| view.set_hidden(true, window, cx));
     assert_eq!(fx.section("Varis", "Gat.jpg"), "hidden=yes\r\n");
     // (The renamed photo was the last of its folder.)
     assert_eq!(name(&mut fx).as_deref(), Some("foto_05.jpg"));

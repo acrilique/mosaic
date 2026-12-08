@@ -1,7 +1,6 @@
 use chrono::{DateTime, Local};
 use gpui_kit::assets::IconName as Glyph;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::{
     Disableable as _, Icon, IconName, Selectable as _, Sizable as _, h_flex,
@@ -14,9 +13,6 @@ use gpui_kit::{
 
 use super::*;
 use crate::model::{format_date, format_size};
-
-const TRAY_THUMB: f32 = 40.;
-const TRAY_SHOWN: usize = 4;
 
 impl MosaicApp {
     pub(super) fn render_status(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -108,41 +104,6 @@ impl MosaicApp {
                     view.back_to_screen(window, cx);
                 })),
         )
-    }
-
-    /// Picasa's blue album button: the selection goes to the album picked.
-    fn album_button(&self, none: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let view = cx.entity();
-        let albums = self.library.album_list();
-        Button::new("add-to-album")
-            .large()
-            .icon(Icon::new(Glyph::Album).text_color(color(ACCENT)))
-            .tooltip(tr!("menu.add_to_album"))
-            .disabled(none)
-            .dropdown_menu(move |menu: PopupMenu, _, _| {
-                let new = view.clone();
-                let mut menu = menu
-                    .item(PopupMenuItem::new(tr!("menu.new_album")).on_click(
-                        move |_, window, cx| {
-                            new.update(cx, |view, cx| view.new_album_dialog(window, cx));
-                        },
-                    ))
-                    .separator();
-                for album in &albums {
-                    let view = view.clone();
-                    let token = album.token.clone();
-                    let name = album.name.clone().unwrap_or_default();
-                    menu = menu.item(PopupMenuItem::new(SharedString::from(name)).on_click(
-                        move |_, _, cx| {
-                            view.update(cx, |view, cx| {
-                                let targets = view.targets();
-                                view.add_to_album(&token, &targets, cx);
-                            });
-                        },
-                    ));
-                }
-                menu
-            })
     }
 
     fn tags_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -305,12 +266,9 @@ impl MosaicApp {
         // Picasa turned photos, not videos.
         let only_videos = !none && targets.iter().all(|&id| self.is_video(id));
         let all_starred = !none && targets.iter().all(|&id| self.library.info(id).starred);
-        let tray: Vec<_> = targets
-            .iter()
-            .take(TRAY_SHOWN)
-            .map(|&id| self.thumb_element(id, TRAY_THUMB, TRAY_THUMB, window, cx))
-            .collect();
-        let more = targets.len().saturating_sub(TRAY_SHOWN);
+        // With a photo open the star and the turns are that photo's;
+        // what gathers photos takes the whole tray.
+        let empty = self.tray_photos().is_empty();
 
         h_flex()
             .h(px(TRAY_HEIGHT))
@@ -320,37 +278,7 @@ impl MosaicApp {
             .bg(color(CHROME_DARK))
             .border_t_1()
             .border_color(color(BORDER))
-            .child(
-                // The Photo Tray: what the buttons beside it will act on.
-                h_flex()
-                    .w(px(SIDEBAR_WIDTH - 16.))
-                    .h(px(52.))
-                    .px_1p5()
-                    .gap_1()
-                    .flex_shrink_0()
-                    .overflow_hidden()
-                    .rounded(px(3.))
-                    .bg(color(PANEL))
-                    .border_1()
-                    .border_color(color(BORDER))
-                    .children(tray)
-                    .when(none, |this| {
-                        this.child(
-                            div()
-                                .px_1()
-                                .text_color(color(MUTED))
-                                .child(tr!("tray.title")),
-                        )
-                    })
-                    .when(more > 0, |this| {
-                        this.child(
-                            div()
-                                .px_1()
-                                .text_color(color(MUTED))
-                                .child(format!("+{more}")),
-                        )
-                    }),
-            )
+            .child(self.render_tray_box(window, cx))
             .child(
                 Button::new("star")
                     .large()
@@ -390,10 +318,9 @@ impl MosaicApp {
                         view.rotate(1, window, cx);
                     })),
             )
-            .child(self.album_button(none, cx))
             .child(self.slideshow_button(cx))
-            .child(self.export_button(none, cx))
-            .child(self.print_button(none, cx))
+            .child(self.export_button(empty, cx))
+            .child(self.print_button(empty, cx))
             .children(self.back_button(cx))
             .child(div().flex_1())
             .when(self.viewer.is_some(), |this| {

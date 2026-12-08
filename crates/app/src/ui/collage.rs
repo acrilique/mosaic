@@ -1031,7 +1031,7 @@ impl MosaicApp {
 
     /// Picasa's Picture Collage, of the selected photos or the open one.
     pub(super) fn collage_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let targets = self.ordered_targets();
+        let targets = self.ordered_tray();
         if targets.is_empty() || self.busy || self.creating() {
             return;
         }

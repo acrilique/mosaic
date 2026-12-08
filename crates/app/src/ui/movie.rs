@@ -1236,7 +1236,7 @@ fn file_name(title: &str) -> String {
 impl MosaicApp {
     /// Picasa's Create > Movie > From Selection.
     pub(super) fn movie_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let targets = self.ordered_targets();
+        let targets = self.ordered_tray();
         if targets.is_empty() || self.busy || self.creating() {
             return;
         }

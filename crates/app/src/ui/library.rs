@@ -351,6 +351,8 @@ impl MosaicApp {
         let revertable = self.has_edits_or_original(&targets) && !self.busy;
         let saved = self.has_original(&targets) && !self.busy;
         let movable = !targets.is_empty() && !self.busy;
+        let gathered = !self.tray_photos().is_empty() && !self.busy;
+        let deletable = !self.selection().is_empty() && !self.busy;
         let view = view.clone();
         menu_button("menu-file", tr!("menu.file")).dropdown_menu(move |menu: PopupMenu, _, _| {
             menu.item(menu_item(
@@ -376,8 +378,10 @@ impl MosaicApp {
                 .disabled(!saved),
             )
             .separator()
-            .item(menu_item(&view, tr!("menu.export"), MosaicApp::export_dialog).disabled(!movable))
-            .item(menu_item(&view, tr!("menu.print"), MosaicApp::print_dialog).disabled(!movable))
+            .item(
+                menu_item(&view, tr!("menu.export"), MosaicApp::export_dialog).disabled(!gathered),
+            )
+            .item(menu_item(&view, tr!("menu.print"), MosaicApp::print_dialog).disabled(!gathered))
             .separator()
             .item(
                 menu_item(
@@ -388,7 +392,9 @@ impl MosaicApp {
                 .disabled(!movable),
             )
             .item(menu_item(&view, tr!("menu.rename"), MosaicApp::rename_dialog).disabled(!movable))
-            .item(menu_item(&view, tr!("menu.delete"), MosaicApp::delete_dialog).disabled(!movable))
+            .item(
+                menu_item(&view, tr!("menu.delete"), MosaicApp::delete_dialog).disabled(!deletable),
+            )
             .separator()
             .item(menu_item(&view, tr!("menu.exit"), |_, _, cx| cx.quit()))
         })
@@ -509,6 +515,9 @@ impl MosaicApp {
         let adding = view.clone();
         let albums = albums.to_vec();
         let leaving = in_album.map(str::to_owned);
+        // Leaving an album and hiding are about what is selected here,
+        // not about what the tray holds from elsewhere.
+        let has_selection = !view.read(cx).selection().is_empty();
         let menu = menu
             .separator()
             .submenu(
@@ -532,8 +541,8 @@ impl MosaicApp {
                                 .disabled(!has_targets)
                                 .on_click(move |_, _, cx| {
                                     view.update(cx, |view, cx| {
-                                        let targets = view.targets();
-                                        view.add_to_album(&token, &targets, cx);
+                                        let tray = view.tray_photos();
+                                        view.add_to_album(&token, &tray, cx);
                                     });
                                 }),
                         );
@@ -544,11 +553,11 @@ impl MosaicApp {
             .item({
                 let view = view.clone();
                 PopupMenuItem::new(tr!("menu.remove_from_album"))
-                    .disabled(leaving.is_none() || !has_targets)
+                    .disabled(leaving.is_none() || !has_selection)
                     .on_click(move |_, window, cx| {
                         view.update(cx, |view, cx| {
                             if let Some(token) = &leaving {
-                                let targets = view.targets();
+                                let targets = view.selection();
                                 view.remove_from_album(token, &targets, window, cx);
                             }
                         });
@@ -565,13 +574,13 @@ impl MosaicApp {
                 menu_item(view, tr!("menu.hide"), |view, window, cx| {
                     view.set_hidden(true, window, cx);
                 })
-                .disabled(!has_targets),
+                .disabled(!has_selection),
             )
             .item(
                 menu_item(view, tr!("menu.unhide"), |view, window, cx| {
                     view.set_hidden(false, window, cx);
                 })
-                .disabled(!has_targets),
+                .disabled(!has_selection),
             )
     }
 
@@ -1177,7 +1186,7 @@ impl MosaicApp {
         let start = photos.start;
         let cell = self.cell();
         let ids: Vec<PhotoId> = self.library.collections[collection].photos[photos].to_vec();
-        let dragged_along = self.selected.len();
+        let dragged_along = self.tray_photos().len();
         let view = cx.entity();
         h_flex()
             .h(px(cell))
@@ -1190,7 +1199,8 @@ impl MosaicApp {
                 let picture = self.thumb_element(id, self.thumb_size, self.thumb_size, window, cx);
                 let photo = start + column;
                 let view = view.clone();
-                let count = if selected { dragged_along } else { 1 };
+                let in_tray = selected || self.tray.is_held(id);
+                let count = if in_tray { dragged_along } else { 1 };
                 div()
                     .id(("thumb", index * 1000 + column))
                     .size(px(cell))

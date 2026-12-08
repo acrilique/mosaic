@@ -323,10 +323,9 @@ impl MosaicApp {
         Some(self.library.collections[collection].title.clone())
     }
 
-    /// Picasa's Export Picture to Folder, for the selected photos or the
-    /// open one.
+    /// Picasa's Export Picture to Folder, for what is in the tray.
     pub(super) fn export_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = self.target_paths();
+        let paths = self.tray_paths();
         if paths.is_empty() || self.busy {
             return;
         }

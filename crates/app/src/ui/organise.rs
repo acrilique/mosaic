@@ -2,7 +2,6 @@
 //! and moving, renaming and deleting the files themselves.
 
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -97,22 +96,6 @@ impl MosaicApp {
         }
     }
 
-    /// The targets in the order they are shown, which is the order a
-    /// batch rename numbers them in.
-    pub(super) fn ordered_targets(&self) -> Vec<PhotoId> {
-        let mut targets = self.targets();
-        let shown = self
-            .selection_key()
-            .and_then(|key| self.library.position(&key))
-            .map(|collection| &self.library.collections[collection].photos);
-        if let Some(shown) = shown {
-            let place: HashMap<PhotoId, usize> =
-                shown.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-            targets.sort_by_key(|id| place.get(id).copied().unwrap_or(usize::MAX));
-        }
-        targets
-    }
-
     pub(super) fn target_paths(&self) -> Vec<PathBuf> {
         let targets = self.ordered_targets();
         targets
@@ -171,8 +154,8 @@ impl MosaicApp {
         self.album_dialog(None, window, cx);
     }
 
-    /// Picasa's Album Properties, for a new album (which takes the
-    /// selected photos) or an existing one.
+    /// Picasa's Album Properties, for a new album (which takes what is
+    /// in the tray) or an existing one.
     pub(super) fn album_dialog(
         &mut self,
         token: Option<&str>,
@@ -198,7 +181,7 @@ impl MosaicApp {
             cx,
         );
         let add = if existing.is_none() {
-            self.target_paths()
+            self.tray_paths()
         } else {
             Vec::new()
         };
@@ -380,8 +363,10 @@ impl MosaicApp {
         self.library_changed(cx);
     }
 
+    /// Hides what is selected where one is looking, not what is held
+    /// from elsewhere: a held photo would go out of sight unseen.
     pub(super) fn set_hidden(&mut self, hidden: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let targets = self.targets();
+        let targets = self.selection();
         let neighbour = self.neighbour();
         self.change_photos(&targets, cx, move |meta, name, _| {
             meta.set_hidden(name, hidden);
@@ -708,15 +693,21 @@ impl MosaicApp {
             return;
         }
         if let Some(Key::Album(token)) = self.selection_key() {
-            let targets = self.targets();
+            let targets = self.selection();
             self.remove_from_album(&token, &targets, window, cx);
         } else {
             self.delete_dialog(window, cx);
         }
     }
 
+    /// Deletes what is selected where one is looking. What is held in
+    /// the tray from elsewhere stays: it was gathered to be used.
     pub(super) fn delete_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = self.target_paths();
+        let selection = self.ordered_selection();
+        let paths: Vec<PathBuf> = selection
+            .iter()
+            .map(|&id| self.library.photo(id).path.clone())
+            .collect();
         if paths.is_empty() {
             return;
         }
@@ -861,11 +852,7 @@ impl MosaicApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ids = if self.selected.contains(&dragged.origin) {
-            self.selected.clone()
-        } else {
-            vec![dragged.origin]
-        };
+        let ids = self.dragged_photos(dragged.origin);
         let Some(c) = self.library.collections.get(collection) else {
             return;
         };

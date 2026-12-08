@@ -586,7 +586,7 @@ impl MosaicApp {
         if !self.create.picking {
             return;
         }
-        let (photos, held_back) = self.drawable(&self.ordered_targets());
+        let (photos, held_back) = self.drawable(&self.ordered_tray());
         self.close_viewer(window, cx);
         self.error = held_back.into_iter().next();
         self.create.picking = false;
@@ -612,9 +612,9 @@ impl MosaicApp {
     /// Picasa's Create menu, without what needed a service that is gone
     /// and without the Gift CD.
     pub(super) fn create_menu(&self, view: &Entity<Self>) -> impl IntoElement + use<> {
-        let count = self.targets().len();
         let free = !self.busy && !self.creating();
-        let (one, some) = (count == 1 && free, count > 0 && free);
+        let one = self.selection().len() == 1 && free;
+        let some = !self.tray_photos().is_empty() && free;
         let view = view.clone();
         menu_button("menu-create", tr!("menu.create")).dropdown_menu(
             move |menu: PopupMenu, window, cx| {
@@ -652,9 +652,10 @@ impl MosaicApp {
         )
     }
 
-    /// The photo an entry for one photo is about.
+    /// The photo an entry for one photo is about: the one selected,
+    /// whatever else the tray holds.
     fn one_target(&self) -> Option<PhotoId> {
-        match self.ordered_targets()[..] {
+        match self.selection()[..] {
             [id] if !self.busy => Some(id),
             _ => None,
         }
@@ -839,7 +840,7 @@ impl MosaicApp {
     /// album. Picasa then had its own screensaver show the album; here a
     /// folder of copies is kept for the system's.
     pub(super) fn add_to_screensaver(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let targets = self.ordered_targets();
+        let targets = self.ordered_tray();
         if targets.is_empty() || self.busy {
             return;
         }

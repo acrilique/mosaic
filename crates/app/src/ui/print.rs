@@ -489,7 +489,7 @@ fn write_sheets(dir: &Path, job: &Job, title: &str) -> io::Result<(PathBuf, prin
 impl MosaicApp {
     /// Picasa's Print, for the selected photos or the open one.
     pub(super) fn print_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let targets = self.ordered_targets();
+        let targets = self.ordered_tray();
         self.open_print_dialog(&targets, false, window, cx);
     }
 

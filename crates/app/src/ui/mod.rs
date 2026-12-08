@@ -44,6 +44,9 @@ mod show_tests;
 mod tags;
 #[cfg(test)]
 mod tests;
+mod tray;
+#[cfg(test)]
+mod tray_tests;
 mod video;
 #[cfg(test)]
 mod video_tests;
@@ -92,8 +95,7 @@ actions!(
         NewAlbum,
         Rename,
         Delete,
-        Hide,
-        Unhide,
+        Hold,
         ToggleTags,
         ToggleProperties,
         SelectAll,
@@ -339,6 +341,9 @@ pub struct MosaicApp {
 
     selected: Vec<PhotoId>,
     range_start: Option<(Key, usize)>,
+    /// The photos held in the Photo Tray. Like the selection, they are
+    /// not kept from one run to the next.
+    tray: crate::tray::Tray,
     viewer: Option<Viewer>,
     /// The open photo has the whole screen, for a slideshow or without.
     show: Option<show::Show>,
@@ -446,8 +451,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-n", NewAlbum, Some("Mosaic")),
         KeyBinding::new("f2", Rename, Some(PLAIN)),
         KeyBinding::new("delete", Delete, Some(PLAIN)),
-        KeyBinding::new("ctrl-h", Hide, Some("Mosaic")),
-        KeyBinding::new("ctrl-shift-h", Unhide, Some("Mosaic")),
+        // Picasa's own key for Hold, which is why hiding has none.
+        KeyBinding::new("ctrl-h", Hold, Some("Mosaic")),
         KeyBinding::new("ctrl-t", ToggleTags, Some("Mosaic")),
         // Not from a field or a menu: the panel takes the place of the
         // one the field is in, and Enter is theirs with or without Alt.
@@ -484,19 +489,13 @@ impl MosaicApp {
         let (search, searched) = Self::search_field(window, cx);
         let ([slider, zoom_slider], size_subscriptions) = Self::size_sliders(window, cx);
         let (caption, typed) = Self::text_field(window, cx);
-        let (photo_caption, new_tag, date_slider) = Self::organising_fields(window, cx);
+        let (photo_caption, new_tag, date_slider, organising) = Self::organising_fields(window, cx);
         let (knobs, knob_subscriptions) = Self::knobs(window, cx);
         let (new_face, face_named) = Self::new_face_field(window, cx);
         let (video_slider, video_moved) = Self::video_bar(window, cx);
         let mut subscriptions = vec![face_named, searched, typed, video_moved];
         subscriptions.extend(size_subscriptions);
-        subscriptions.extend(Self::organising_subscriptions(
-            &date_slider,
-            &photo_caption,
-            &new_tag,
-            window,
-            cx,
-        ));
+        subscriptions.extend(organising);
         subscriptions.extend(knob_subscriptions);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -574,6 +573,7 @@ impl MosaicApp {
             picked: None,
             selected: Vec::new(),
             range_start: None,
+            tray: crate::tray::Tray::default(),
             viewer: None,
             show: None,
             properties: properties::Shown::default(),
@@ -692,16 +692,24 @@ impl MosaicApp {
         (knobs, subscriptions)
     }
 
-    /// The caption line, the tag field and the date slider.
+    /// The caption line, the tag field and the date slider, told what
+    /// to do.
     fn organising_fields(
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Entity<InputState>, Entity<InputState>, Entity<SliderState>) {
+    ) -> (
+        Entity<InputState>,
+        Entity<InputState>,
+        Entity<SliderState>,
+        [Subscription; 3],
+    ) {
         let photo_caption =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr!("viewer.make_caption")));
         let new_tag = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("tags.add")));
         let date_slider = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.005));
-        (photo_caption, new_tag, date_slider)
+        let subscriptions =
+            Self::organising_subscriptions(&date_slider, &photo_caption, &new_tag, window, cx);
+        (photo_caption, new_tag, date_slider, subscriptions)
     }
 
     /// What the date slider, the caption line and the tag field do.
@@ -1016,6 +1024,13 @@ impl MosaicApp {
             .iter()
             .map(|&id| path_of(&self.library, id))
             .collect();
+        let in_tray: std::collections::HashMap<PhotoId, PathBuf> = self
+            .tray
+            .held()
+            .iter()
+            .chain(&self.tray.picked(&self.selection()))
+            .map(|&id| (id, path_of(&self.library, id)))
+            .collect();
         let open = self.viewer.as_ref().map(|v| path_of(&self.library, v.id));
         let fallback = self.viewer_fallback.take().or_else(|| self.neighbour());
         change(&mut self.library);
@@ -1025,6 +1040,9 @@ impl MosaicApp {
             .iter()
             .filter_map(|path| find(self, path))
             .collect();
+        let mut tray = std::mem::take(&mut self.tray);
+        tray.remap(|held| find(self, in_tray.get(&held)?));
+        self.tray = tray;
         self.library_changed(cx);
         let Some(open) = open else {
             return;
@@ -1239,6 +1257,7 @@ impl MosaicApp {
 
     fn library_changed(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
+        self.release_hidden();
         cx.notify();
         self.compare_faces(cx);
         // Filtering and sorting come through here too, and leave the
@@ -1351,13 +1370,6 @@ impl MosaicApp {
             self.range_start = Some((key, index));
         }
         cx.notify();
-    }
-
-    fn targets(&self) -> Vec<PhotoId> {
-        match &self.viewer {
-            Some(viewer) => vec![viewer.id],
-            None => self.selected.clone(),
-        }
     }
 
     fn toggle_star(&mut self, cx: &mut Context<Self>) {
@@ -1644,12 +1656,7 @@ impl Render for MosaicApp {
             }))
             .on_action(cx.listener(|view, _: &Rename, window, cx| view.rename_dialog(window, cx)))
             .on_action(cx.listener(|view, _: &Delete, window, cx| view.delete_pressed(window, cx)))
-            .on_action(cx.listener(|view, _: &Hide, window, cx| {
-                view.set_hidden(true, window, cx);
-            }))
-            .on_action(cx.listener(|view, _: &Unhide, window, cx| {
-                view.set_hidden(false, window, cx);
-            }))
+            .on_action(cx.listener(|view, _: &Hold, _, cx| view.hold(cx)))
             .on_action(cx.listener(|view, _: &ToggleTags, window, cx| {
                 view.toggle_tags_panel(window, cx);
             }))

@@ -134,6 +134,15 @@ status:
     movie: S'està creant la pel·lícula… %{percent}%
 tray:
     title: Safata de fotos
+    selection: Selecció
+    hold: Reté a la safata els elements seleccionats
+    clear: Treu elements de la safata
+    add_to: Afegeix a un àlbum els elements de la safata
+    clear_title: Buida la safata de fotos
+    clear_ok: Buida
+    clear_question:
+        one: La safata reté %{n} foto. La voleu treure? No se suprimeix res.
+        other: La safata reté %{n} fotos. Les voleu treure totes? No se suprimeix res.
     add_star: Afegeix una estrella
     remove_star: Treu l'estrella
     rotate_cw: Gira en sentit horari

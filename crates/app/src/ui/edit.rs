@@ -843,7 +843,10 @@ impl MosaicApp {
     /// Picasa's Copy All Effects: everything but the edits that only make
     /// sense on the photo they were made on.
     pub(super) fn copy_effects(&mut self, cx: &mut Context<Self>) {
-        let Some(&id) = self.targets().first() else {
+        // Of the photo selected here, if there is one: what is held from
+        // elsewhere comes before it in the tray.
+        let from = self.selection().first().copied();
+        let Some(id) = from.or_else(|| self.targets().first().copied()) else {
             return;
         };
         self.copied = self

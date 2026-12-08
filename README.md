@@ -75,8 +75,35 @@ so do the pictures and the clips taken out of videos.
 
 ## Organising
 
-- Albums: File > New Album (Ctrl+N) makes one of the selected photos. Photos
-  are added from the album button beside the star, from the menu of a right
+- The Photo Tray, at the bottom left, shows the selected photos, as
+  Picasa's did, the more of them the smaller. At its right are Picasa's
+  three buttons, one over the other. Hold (the green pin, Ctrl+H) keeps
+  what is selected in the tray: a held photo has a green dot in its corner
+  and stays there while photos are selected in another folder or album, or
+  found by another search, so that photos from several places are gathered
+  and then used together. Photos dragged into the tray are held too. Clear
+  (the red circle) takes out of the tray the photos clicked in it (Ctrl or
+  Shift adds to them), held or only selected; with none clicked it empties
+  the tray, after asking if photos are held. Add To (the blue album) puts
+  everything in the tray in an album, or in a new one. What takes the whole
+  tray: the star and the turns beside it, albums, tags, Batch Edit, Copy
+  and Paste All Effects, Undo and Redo, Save and Revert, Rename (which
+  numbers them across their folders), Move to New Folder and a drag onto a
+  folder, an album or the starred photos, Export, Print, and Picture
+  Collage, Movie and Add to Screensaver of the Create menu, with their Get
+  More; the status bar and the Tags, People and Properties panels count it
+  too. What is about the photos selected where you are looking, and leaves
+  the held ones alone: Delete, Remove from Album, Hide and Unhide, View and
+  Edit, the slideshow, and Set as Desktop and Make a Poster, which are
+  about one photo. With a photo open the tray shows it beside what is
+  held, and Hold holds it, so photos can be gathered as they are looked
+  at; a star, a turn, an edit, a caption or a tag is then the open photo's
+  alone, while albums, Export, Print and the Create menu still take the
+  tray. A held photo that is renamed or moved is held under its new name;
+  one that is deleted, hidden, or whose folder leaves the library, leaves
+  the tray. What is held is not kept when Mosaic is closed.
+- Albums: File > New Album (Ctrl+N) makes one of the photos in the tray.
+  Photos are added with the tray's Add To button, from the menu of a right
   click, or by dragging them onto the album in the list; in an album, Delete
   takes them out of it. An album's definition is written, like Picasa's, to
   the ini of every folder holding one of its photos; Mosaic also keeps its
@@ -132,8 +159,8 @@ so do the pictures and the clips taken out of videos.
   Dragging photos onto a folder moves them there, and File > Move to New
   Folder makes the folder first. Delete sends them to the system's trash.
   In each case the photo's part of the ini, its albums, the names of the
-  people in it and the original Picasa set aside for it go along. Hide
-  (Ctrl+H) keeps a photo out of sight until View > Hidden Pictures.
+  people in it and the original Picasa set aside for it go along. Picture >
+  Hide keeps a photo out of sight until View > Hidden Pictures.
 - Folders: Tools > Folder Manager has Picasa's three choices for each folder
   of the disk: Scan Once, Scan Always, and Remove. Watched folders are
   followed as they change, with no refresh; a folder scanned once is only
@@ -330,7 +357,7 @@ Double-click a photo to open it.
 - Full screen: View > Full Screen (F11) shows the open or selected photo
   alone on the screen. The arrow keys step, the wheel zooms, Esc leaves.
 - Slideshow: View > Slideshow (Ctrl+4), or the play button beside the
-  album button, starts from the open or selected photo and goes through
+  tray, starts from the open or selected photo and goes through
   its album or folder as listed, edits and filters included. Space pauses,
   the arrow keys step, Esc leaves. The buttons that come up when the
   pointer moves also set how long each photo stays (1 to 20 seconds),
@@ -436,7 +463,8 @@ file last changed.
 
 ## Exporting and printing
 
-Both work on the selected photos, or the open one, as they look with their
+Both work on the photos in the tray (those selected and those held, see
+Organising), as they look with their
 edits, and leave the photos and the ini as they are. Each also has a button
 beside the slideshow's.
 
@@ -473,7 +501,8 @@ beside the slideshow's.
 ## Creating
 
 The Create menu, between Picture and Tools as in Picasa, works on the
-selected photos, or the open one, as they look with their edits. It leaves
+photos in the tray, as they look with their edits; Set as Desktop and Make
+a Poster on the one selected or open. It leaves
 the photos and the ini as they are, except that Add to Screensaver makes
 an album, as it did in Picasa. Photos with edits Mosaic cannot draw are
 left out, and said to be. What is made goes to folders in `Mosaic` in your
@@ -703,6 +732,45 @@ integers where Picasa used integers. What differs, knowingly:
   while View > Show Faces is on, not only under the pointer, and not in
   full screen. Over the thumbnails the panel only says who is in the
   selected photos. It has the place of the Tags panel, as in Picasa.
+- The Photo Tray follows what Picasa's guides and help say of it and
+  pictures of Picasa 2 and 3 that others published (the
+  [Getting Started Guide](https://manualzz.com/doc/22385522/google-picasa-photo-management-software-user-guide),
+  ["Select multiple photos"](https://sites.google.com/site/picasaresources/picasa/select-multiple-photos),
+  [the keyboard shortcuts](https://sites.google.com/site/picasaresources/picasa/keyboard-shortcuts),
+  [Geeks on Tour's guide to 3.9](https://manualzz.com/doc/22476390/google-3.9-picasa-user-manual),
+  [picasageeks.com](https://picasageeks.com/2012/02/picasa-tip-resize-a-batch-of-pictures/),
+  [makeuseof.com](https://www.makeuseof.com/tag/picasa-101-enjoying-the-view/),
+  [a book on Picasa 2](https://flylib.com/books/en/3.43.1.32/1/)): the
+  three buttons in a column at the tray's right with their pin, circle
+  and album, "Selection" written in the room the photos leave, the green
+  mark in the lower left corner of a held photo, Ctrl+H, that Clear takes
+  out what is selected in the tray or else everything, that photos
+  dragged into the tray are held, and that the buttons beside the tray
+  take all of it. Clear asking first is said of Picasa 2; here it asks
+  only when photos are held. The words of the three tooltips and of the
+  question are ours.
+- What Picasa's menus and keys did with held photos is written nowhere
+  that could be found. That Delete, Hide and Remove from Album leave them
+  alone, that everything else takes them, and that Set as Desktop and Make
+  a Poster are about the one selected, is this program's choice: what
+  removes a photo from sight acts on what is in sight. Likewise that a
+  hidden photo leaves the tray, that a search or a filter takes nothing
+  out of it, that nothing is held from one run to the next, and what the
+  tray does with a photo open.
+- Ctrl+H is Hold, as in Picasa, so hiding has no key; the lists of
+  Picasa's keys have none for it either. Ctrl+Shift+H, which unhid, does nothing now (in Picasa it flipped
+  the picture). Picasa's Ctrl+D (clear the selection) and Ctrl+I (invert
+  it) are not there.
+- With nothing selected Picasa's tray stood for the whole folder ("Folder
+  Selected - 55 photos") and its buttons worked on that. Here an empty tray
+  is empty, and the buttons wait for a selection.
+- The tray shows at most 27 photos, in three rows, and counts the rest
+  ("+12"); how far Picasa shrank them is not known. Its photos cannot be
+  dragged out of it: a drag starts from the thumbnails above, and carries
+  the whole tray if the photo dragged is in it. Held photos are not marked
+  among the thumbnails, only in the tray. Picasa's tray was taller, with
+  the star and the turns in a row over Export, Print and the others; here
+  they are in one row.
 - Naming, renaming and removing people cannot be undone with Ctrl+Z, which
   is about edits, as in Picasa.
 - Full screen is a menu entry and F11, not Ctrl+Alt held down, and the

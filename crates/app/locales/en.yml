@@ -138,6 +138,15 @@ status:
     movie: Creating the movie… %{percent}%
 tray:
     title: Photo Tray
+    selection: Selection
+    hold: Hold the selected items in the tray
+    clear: Clear items from the tray
+    add_to: Add the items in the tray to an album
+    clear_title: Clear the Photo Tray
+    clear_ok: Clear
+    clear_question:
+        one: The tray holds %{n} picture. Take it out? Nothing is deleted.
+        other: The tray holds %{n} pictures. Take them all out? Nothing is deleted.
     add_star: Add a star
     remove_star: Remove star
     rotate_cw: Rotate clockwise
