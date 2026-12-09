@@ -97,7 +97,7 @@ fn the_properties_panel_lists_what_the_selection_is() {
     let (name, rows) = fx.properties();
     assert_eq!(name, "Varis");
     assert_eq!(labels(&rows), ["Location", "Pictures", "File Size"]);
-    let folder = fx.dir.join("photos/Varis").display().to_string();
+    let folder = fx.dir.join("photos").join("Varis").display().to_string();
     assert_eq!(said(&rows, "Location"), Some(folder.as_str()));
     assert_eq!(said(&rows, "Pictures"), Some("6"));
     fx.shot("80-properties-folder");

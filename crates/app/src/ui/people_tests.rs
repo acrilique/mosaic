@@ -409,7 +409,7 @@ fn faces_lose_their_names_and_people_stay_known() {
         rect(0.5, 0.5, 0.7, 0.7)
     );
     assert_eq!(fx.section("2011 Estiu", "foto_02.jpg"), without);
-    let photo = fx.dir.join("photos/2011 Estiu/foto_02.jpg");
+    let photo = fx.dir.join("photos").join("2011 Estiu").join("foto_02.jpg");
     let corner = Rect64::from_fractions(0.0, 0.0, 0.1, 0.1).to_hex();
     assert_eq!(
         fx.ignored_file(),

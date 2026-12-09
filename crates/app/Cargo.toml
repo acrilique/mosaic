@@ -29,5 +29,9 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 
 trash = "5.4.0"
 
+# The version gpui-kit has, for the fonts without the rest of the platform.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_apple = { package = "gpui-pre-apple", version = "0.3", features = ["font-kit"] }
+
 [lints]
 workspace = true
