@@ -1,0 +1,45 @@
+---
+name: Set up the build
+description: What every job that compiles the app needs, after the checkout.
+
+inputs:
+    cache:
+        description: Whether to reuse what earlier runs built and fetched.
+        default: 'true'
+
+runs:
+    using: composite
+    steps:
+        - name: Install Linux dependencies
+          if: runner.os == 'Linux'
+          shell: bash
+          run: |
+              sudo apt-get update
+              sudo apt-get install -y build-essential lld libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev
+
+        - name: Install Rust toolchain
+          shell: bash
+          run: |
+              rustup toolchain install
+              rustc -vV
+
+        # With debug information the build fills the runner's disk.
+        - name: Keep the build small
+          shell: bash
+          run: |
+              echo "CARGO_PROFILE_DEV_DEBUG=0" >> "${GITHUB_ENV}"
+              echo "CARGO_INCREMENTAL=0" >> "${GITHUB_ENV}"
+
+        # Pull requests can only read main's caches.
+        - name: Cache dependencies
+          if: inputs.cache == 'true'
+          uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+          with:
+              save-if: ${{ github.ref == 'refs/heads/main' }}
+
+        - name: Cache the face recognition network
+          if: inputs.cache == 'true'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+          with:
+              path: crates/library/models/face_recognition_sface_2021dec.onnx
+              key: sface-model

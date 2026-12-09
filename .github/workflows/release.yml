@@ -1,0 +1,76 @@
+---
+name: Release
+on:
+    push:
+        tags: [v*]
+    workflow_dispatch:
+permissions: {}
+
+jobs:
+    build:
+        strategy:
+            matrix:
+                # Not the latest Ubuntu: its glibc leaves older systems out.
+                os: [ubuntu-24.04, windows-latest, macos-latest]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 90
+        permissions:
+            contents: read
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Set up the build
+              uses: ./.github/actions/setup
+              with:
+                  cache: 'false'
+
+            - name: Build app
+              run: cargo build --release --locked --package mosaic
+
+            # The licences of the networks built into the program.
+            - name: Make the archive
+              id: archive
+              shell: bash
+              run: |
+                  name="mosaic-$(rustc -vV | sed -n 's/^host: //p')"
+                  mkdir "${name}"
+                  cp README.md crates/library/models/LICENSE crates/library/models/LICENSE-SFace "${name}"
+                  if [ "${RUNNER_OS}" = Windows ]; then
+                      cp target/release/mosaic.exe "${name}"
+                      7z a "${name}.zip" "${name}"
+                      echo "file=${name}.zip" >> "${GITHUB_OUTPUT}"
+                  else
+                      cp target/release/mosaic "${name}"
+                      tar -czf "${name}.tar.gz" "${name}"
+                      echo "file=${name}.tar.gz" >> "${GITHUB_OUTPUT}"
+                  fi
+
+            - name: Upload the archive
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+              with:
+                  name: ${{ steps.archive.outputs.file }}
+                  path: ${{ steps.archive.outputs.file }}
+                  if-no-files-found: error
+
+    release:
+        if: github.ref_type == 'tag'
+        needs: build
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        permissions:
+            contents: write
+        steps:
+            - name: Download the archives
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+              with:
+                  path: dist
+                  merge-multiple: true
+
+            - name: Draft the release
+              run: gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft --verify-tag --generate-notes dist/*
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  TAG: ${{ github.ref_name }}
