@@ -18,11 +18,30 @@ fn exists_error(path: &Path) -> io::Error {
     )
 }
 
+/// Whether `to` is only found because the disk takes it for `from`, as
+/// where the case of letters does not tell names apart: the folder then
+/// lists no file under the new name as it is written.
+fn same_file_renamed(from: &Path, to: &Path) -> bool {
+    let (Some(old), Some(new)) = (from.file_name(), to.file_name()) else {
+        return false;
+    };
+    if from.parent() != to.parent()
+        || old == new
+        || old.to_string_lossy().to_lowercase() != new.to_string_lossy().to_lowercase()
+    {
+        return false;
+    }
+    let Some(Ok(entries)) = to.parent().map(std::fs::read_dir) else {
+        return false;
+    };
+    !entries.flatten().any(|entry| entry.file_name() == new)
+}
+
 /// A plain rename where that is possible; a copy where the destination is
 /// on another disk.
 fn relocate(from: &Path, to: &Path) -> io::Result<()> {
     // Checked first because a rename silently replaces what is there.
-    if to.symlink_metadata().is_ok() {
+    if to.symlink_metadata().is_ok() && !same_file_renamed(from, to) {
         return Err(exists_error(to));
     }
     match std::fs::rename(from, to) {
