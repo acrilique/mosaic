@@ -711,7 +711,7 @@ fn edits_are_recorded_undone_and_redone_like_picasa() {
     // Undo keeps what it took back, as Picasa does, so Redo survives a restart.
     fx.act(|window, cx| window.click("undo", cx));
     assert_eq!(fx.section("Varis", "foto_01.jpg"), "redo=sepia=1;\r\n");
-    fx.act(|window, cx| window.press("ctrl-y", cx));
+    fx.act(|window, cx| window.press("secondary-y", cx));
     assert_eq!(fx.section("Varis", "foto_01.jpg"), "filters=sepia=1;\r\n");
 
     fx.act(|window, cx| window.click("tab-basic", cx));
@@ -896,7 +896,7 @@ fn save_revert_and_batch_edits() {
 
     // Save rewrites the photo and keeps the original where Picasa would.
     fx.act(|window, cx| window.click(("thumb", row * 1000 + 1), cx));
-    fx.act(|window, cx| window.press("ctrl-s", cx));
+    fx.act(|window, cx| window.press("secondary-s", cx));
     assert_eq!(fx.read(|view| view.error.clone()), None);
     assert_eq!(fx.section("Varis", "foto_02.jpg"), "");
     let kept = folder.join(".picasaoriginals/foto_02.jpg");

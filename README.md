@@ -73,6 +73,9 @@ the configuration directory (`~/.config/mosaic`). What the Create menu
 makes goes to `Mosaic` in your Pictures folder (see Creating, below), and
 so do the pictures and the clips taken out of videos.
 
+On a Mac the keys written here with Ctrl are with Command, as the clicks
+are.
+
 ## Organising
 
 - The Photo Tray, at the bottom left, shows the selected photos, as

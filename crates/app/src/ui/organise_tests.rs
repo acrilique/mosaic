@@ -102,7 +102,7 @@ fn albums_are_made_filled_emptied_and_deleted() {
     let mut fx = Fixture::new("ui-albums");
     fx.select("Varis", &[0, 2]);
     // Picasa's New Album: asks for a name and takes the selection.
-    fx.act(|window, cx| window.press("ctrl-n", cx));
+    fx.act(|window, cx| window.press("secondary-n", cx));
     fx.act(|window, cx| window.input("Viatges", cx));
     fx.shot("13-new-album");
     fx.act(|window, cx| window.click("dialog-ok", cx));

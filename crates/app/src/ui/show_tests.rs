@@ -161,13 +161,13 @@ fn zoom_follows_the_wheel_the_buttons_and_the_keys() {
         "{before:?} {after:?}"
     );
 
-    fx.act(|window, cx| window.press("ctrl-0", cx));
+    fx.act(|window, cx| window.press("secondary-0", cx));
     assert_eq!((fx.zoom(), fx.pan()), (None, (0., 0.)));
-    fx.act(|window, cx| window.press("ctrl-1", cx));
+    fx.act(|window, cx| window.press("secondary-1", cx));
     assert_eq!(fx.zoom(), Some(1.));
-    fx.act(|window, cx| window.press("ctrl-=", cx));
+    fx.act(|window, cx| window.press("secondary-=", cx));
     assert_eq!(fx.zoom(), Some(1.5));
-    fx.act(|window, cx| window.press("ctrl--", cx));
+    fx.act(|window, cx| window.press("secondary--", cx));
     assert_eq!(fx.zoom(), Some(1.));
     fx.act(|window, cx| window.click("zoom-fit", cx));
     assert_eq!(fx.zoom(), None);
@@ -214,7 +214,7 @@ fn a_tool_shows_the_picture_whole() {
     assert_eq!(fx.drawn(), fitted);
     // Nothing zooms while the tool is in use.
     fx.wheel(2.);
-    fx.act(|window, cx| window.press("ctrl-1", cx));
+    fx.act(|window, cx| window.press("secondary-1", cx));
     fx.act(|window, cx| window.click("zoom-actual", cx));
     assert_eq!(fx.zoom(), None);
 
@@ -270,7 +270,7 @@ fn full_screen_shows_the_photo_alone() {
 
     // Keys that change photos do nothing where nothing shows it.
     fx.act(|window, cx| window.press("delete", cx));
-    fx.act(|window, cx| window.press("ctrl-8", cx));
+    fx.act(|window, cx| window.press("secondary-8", cx));
     assert_eq!(fx.ini("Varis"), "");
 
     // The buttons go once the pointer is still, and come back with it.
@@ -303,7 +303,7 @@ fn slideshow_goes_through_the_collection_and_stops() {
     let mut fx = Fixture::new("ui-slideshow");
     let row = show(&mut fx, "Varis");
     fx.act(|window, cx| window.click(("thumb", row * 1000 + 2), cx));
-    fx.act(|window, cx| window.press("ctrl-4", cx));
+    fx.act(|window, cx| window.press("secondary-4", cx));
     assert!(fx.playing() && fx.is_full_screen());
     assert_eq!(fx.file(), "foto_03.jpg");
 
@@ -398,7 +398,7 @@ fn the_dissolve_waits_for_the_photo() {
 fn a_moved_picture_stays_in_a_view_that_grows() {
     let mut fx = Fixture::with_large_photo("ui-zoom-resize");
     let actual = 2600. / fx.scale();
-    fx.act(|window, cx| window.press("ctrl-t", cx));
+    fx.act(|window, cx| window.press("secondary-t", cx));
     fx.act(|window, cx| window.click("zoom-actual", cx));
     let (x, y, _) = fx.drawn();
     for _ in 0..2 {
@@ -412,7 +412,7 @@ fn a_moved_picture_stays_in_a_view_that_grows() {
     assert!((fx.pan().0 - narrow).abs() < 1., "{:?}", fx.pan());
 
     // Without the tags there is more room, and none of it is left empty.
-    fx.act(|window, cx| window.press("ctrl-t", cx));
+    fx.act(|window, cx| window.press("secondary-t", cx));
     let wide = limit(&mut fx);
     assert!(wide < narrow - 50., "{wide} {narrow}");
     assert!((fx.pan().0 - wide).abs() < 1., "{:?}", fx.pan());

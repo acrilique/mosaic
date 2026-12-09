@@ -282,7 +282,7 @@ fn the_viewer_shows_the_picture_of_the_moment_chosen() {
     assert_eq!(fx.error(), None);
 
     // No edit is offered or taken, and the picture is not turned.
-    fx.act(|window, cx| window.press("ctrl-right", cx));
+    fx.act(|window, cx| window.press("secondary-right", cx));
     fx.update(|view, window, cx| view.batch_edit("bw", window, cx));
     assert_eq!(fx.section("Varis", VIDEO), "");
     let mut tabs = false;
@@ -510,7 +510,7 @@ fn a_video_is_left_out_of_what_draws_pictures_and_exported_as_it_is() {
 fn a_slideshow_leaves_videos_out() {
     let mut fx = Fixture::with_media("ui-video-show", true);
     fx.select("Varis", &[4]);
-    fx.act(|window, cx| window.press("ctrl-4", cx));
+    fx.act(|window, cx| window.press("secondary-4", cx));
     assert_eq!(fx.viewed().as_deref(), Some("foto_05.jpg"));
     // After the photo before the video comes the one after it.
     fx.wait(Duration::from_millis(3100));
@@ -529,13 +529,13 @@ fn a_slideshow_leaves_videos_out() {
     // Begun at a video, it begins with the photo after it; from the
     // video open in the viewer likewise, and that photo is left open.
     fx.select("Varis", &[VIDEO_AT]);
-    fx.act(|window, cx| window.press("ctrl-4", cx));
+    fx.act(|window, cx| window.press("secondary-4", cx));
     assert_eq!(fx.viewed().as_deref(), Some(RAW));
     assert!(fx.read(|view| view.show.is_some()));
     fx.act(|window, cx| window.press("escape", cx));
     assert_eq!(fx.viewed(), None);
     fx.view_video();
-    fx.act(|window, cx| window.press("ctrl-4", cx));
+    fx.act(|window, cx| window.press("secondary-4", cx));
     assert_eq!(fx.viewed().as_deref(), Some(RAW));
     assert!(fx.read(|view| view.show.is_some()));
     fx.act(|window, cx| window.press("escape", cx));
@@ -553,7 +553,7 @@ fn a_slideshow_leaves_videos_out() {
     fx.act(|window, cx| window.click("filter-movies", cx));
     fx.select("Varis", &[0]);
     fx.update(|view, _, _| view.error = None);
-    fx.act(|window, cx| window.press("ctrl-4", cx));
+    fx.act(|window, cx| window.press("secondary-4", cx));
     assert_eq!(fx.viewed(), None);
     assert!(fx.read(|view| view.show.is_none()));
     assert!(fx.error().is_some());
@@ -611,7 +611,7 @@ fn a_raw_file_is_shown_edited_and_saved_as_a_jpeg_beside_it() {
 
     // Saved: a JPEG beside it with the edits in it, and the RAW file,
     // its edit list and no folder of originals, as before.
-    fx.act(|window, cx| window.press("ctrl-s", cx));
+    fx.act(|window, cx| window.press("secondary-s", cx));
     assert_eq!(fx.read(|view| view.error.clone()), None);
     assert!(fx.notice().unwrap().contains("JPEG"));
     assert_eq!(std::fs::read(fx.media(RAW)).unwrap(), file);
