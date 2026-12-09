@@ -474,7 +474,7 @@ fn a_suggestion_is_refused_for_good() {
     // Nor after the photo was renamed, nor on the next start.
     fx.open(HANNOVER, 0);
     fx.act(|window, cx| window.press("f2", cx));
-    fx.act(|window, cx| window.press("ctrl-a", cx));
+    fx.act(|window, cx| window.press("secondary-a", cx));
     fx.act(|window, cx| window.input("cinc", cx));
     fx.act(|window, cx| window.click("dialog-ok", cx));
     assert_eq!(fx.error(), None);

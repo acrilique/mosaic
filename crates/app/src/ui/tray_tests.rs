@@ -282,7 +282,7 @@ fn what_is_about_the_photos_takes_the_whole_tray() {
 
     // A new name numbers them across their folders.
     fx.act(|window, cx| window.press("f2", cx));
-    fx.act(|window, cx| window.press("ctrl-a", cx));
+    fx.act(|window, cx| window.press("secondary-a", cx));
     fx.act(|window, cx| window.input("Triat", cx));
     fx.act(|window, cx| window.click("dialog-ok", cx));
     assert_eq!(fx.error(), None);
