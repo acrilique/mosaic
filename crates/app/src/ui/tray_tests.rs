@@ -523,7 +523,9 @@ fn with_a_photo_open_the_tray_gathers_and_the_keys_are_the_photos() {
     assert_eq!(enabled(&mut fx), [true, false, true]);
 }
 
+// A field on a Mac has Control+H for itself: it deletes backwards there.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "Control+H is the field's own on a Mac")]
 fn hold_from_a_field_holds_and_does_nothing_else() {
     let mut fx = Fixture::new("ui-tray-keys");
     fx.select("Varis", &[0, 1]);
