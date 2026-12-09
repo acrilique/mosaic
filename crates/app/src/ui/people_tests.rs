@@ -205,7 +205,7 @@ fn faces_are_framed_where_they_are_on_the_picture_shown() {
     let after = fx.read(|view| view.viewer.as_ref().unwrap().bounds.get());
     assert_ne!(before.origin, after.origin, "the picture moved");
     assert_frame(fx.frame(0), [left, top, right, bottom], "moved");
-    fx.act(|window, cx| window.press("ctrl-0", cx));
+    fx.act(|window, cx| window.press("secondary-0", cx));
 
     // Turned with the photo: what was at the left is at the top.
     fx.act(|window, cx| window.click("rotate-cw", cx));
@@ -266,7 +266,7 @@ fn the_people_panel_names_adds_and_removes_faces() {
     let mut fx = Fixture::with_faces("ui-people-panel");
     fx.open("Estiu a la Costa Brava", 0);
     // The panel takes the place of the Tags panel.
-    fx.act(|window, cx| window.press("ctrl-t", cx));
+    fx.act(|window, cx| window.press("secondary-t", cx));
     fx.act(|window, cx| window.click("people", cx));
     assert!(fx.read(|view| view.settings.people_panel && !view.settings.tags_panel));
     assert_eq!(fx.fields(), ["Maria Simó"]);

@@ -74,7 +74,7 @@ fn listing(dir: &Path) -> Vec<String> {
 
 fn hold(fx: &mut Fixture, title: &str, photos: &[usize]) {
     fx.select(title, photos);
-    fx.act(|window, cx| window.press("ctrl-h", cx));
+    fx.act(|window, cx| window.press("secondary-h", cx));
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn photos_are_held_across_folders_released_and_cleared() {
     assert_eq!(held(&mut fx), NONE);
     assert_eq!(enabled(&mut fx), [true; 3]);
     fx.shot("71-tray-selection");
-    fx.act(|window, cx| window.press("ctrl-h", cx));
+    fx.act(|window, cx| window.press("secondary-h", cx));
     assert_eq!(held(&mut fx), ["Varis/foto_01.jpg", "Varis/foto_02.jpg"]);
     // Held already: there is nothing more for Hold to do.
     assert_eq!(enabled(&mut fx), [false, true, true]);
@@ -179,11 +179,11 @@ fn photos_are_held_across_folders_released_and_cleared() {
 fn a_tray_with_many_photos_shows_them_smaller() {
     let mut fx = Fixture::new("ui-tray-many");
     fx.select("Varis", &[0]);
-    fx.act(|window, cx| window.press("ctrl-a", cx));
-    fx.act(|window, cx| window.press("ctrl-h", cx));
+    fx.act(|window, cx| window.press("secondary-a", cx));
+    fx.act(|window, cx| window.press("secondary-h", cx));
     fx.select("Nadal 2014", &[0]);
-    fx.act(|window, cx| window.press("ctrl-a", cx));
-    fx.act(|window, cx| window.press("ctrl-h", cx));
+    fx.act(|window, cx| window.press("secondary-a", cx));
+    fx.act(|window, cx| window.press("secondary-h", cx));
     assert_eq!(held(&mut fx).len(), 19);
     fx.shot("75-tray-many");
     // Each has its place in the tray, the last one too.
@@ -194,12 +194,12 @@ fn a_tray_with_many_photos_shows_them_smaller() {
 
     // More than can be made out: the rest are counted.
     fx.select("Estiu a la Costa Brava", &[0]);
-    fx.act(|window, cx| window.press("ctrl-a", cx));
+    fx.act(|window, cx| window.press("secondary-a", cx));
     assert_eq!(in_tray(&mut fx).len(), 27);
     fx.select("Millors fotos", &[0]);
-    fx.act(|window, cx| window.press("ctrl-h", cx));
+    fx.act(|window, cx| window.press("secondary-h", cx));
     fx.select("Estiu a la Costa Brava", &[0]);
-    fx.act(|window, cx| window.press("ctrl-a", cx));
+    fx.act(|window, cx| window.press("secondary-a", cx));
     // The album's photos are the folder's own.
     assert_eq!(in_tray(&mut fx).len(), 27);
     fx.shot("76-tray-full");
@@ -218,7 +218,7 @@ fn what_is_about_the_photos_takes_the_whole_tray() {
 
     // The star and the turns beside the tray.
     fx.act(|window, cx| window.click("star", cx));
-    fx.act(|window, cx| window.press("ctrl-right", cx));
+    fx.act(|window, cx| window.press("secondary-right", cx));
     for (folder, file) in three {
         assert_eq!(
             fx.section(folder, file),
@@ -246,7 +246,7 @@ fn what_is_about_the_photos_takes_the_whole_tray() {
     assert_eq!(shown(&mut fx, "Millors fotos").len(), 5);
 
     // File > New Album.
-    fx.act(|window, cx| window.press("ctrl-n", cx));
+    fx.act(|window, cx| window.press("secondary-n", cx));
     fx.act(|window, cx| window.input("Triades", cx));
     fx.act(|window, cx| window.click("dialog-ok", cx));
     assert_eq!(
@@ -476,7 +476,7 @@ fn with_a_photo_open_the_tray_gathers_and_the_keys_are_the_photos() {
     );
     assert_eq!(enabled(&mut fx), [true; 3]);
     // Photos are held as they are looked at, one after the other.
-    fx.act(|window, cx| window.press("ctrl-h", cx));
+    fx.act(|window, cx| window.press("secondary-h", cx));
     fx.act(|window, cx| window.press("right", cx));
     fx.act(|window, cx| window.press("right", cx));
     assert_eq!(
@@ -492,7 +492,7 @@ fn with_a_photo_open_the_tray_gathers_and_the_keys_are_the_photos() {
 
     // A star, a turn and an edit are the open photo's alone.
     fx.act(|window, cx| window.click("star", cx));
-    fx.act(|window, cx| window.press("ctrl-right", cx));
+    fx.act(|window, cx| window.press("secondary-right", cx));
     fx.update(|view, window, cx| view.batch_edit("bw", window, cx));
     assert_eq!(
         fx.ini("Varis"),
@@ -523,14 +523,12 @@ fn with_a_photo_open_the_tray_gathers_and_the_keys_are_the_photos() {
     assert_eq!(enabled(&mut fx), [true, false, true]);
 }
 
-// A field on a Mac has Control+H for itself: it deletes backwards there.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "Control+H is the field's own on a Mac")]
 fn hold_from_a_field_holds_and_does_nothing_else() {
     let mut fx = Fixture::new("ui-tray-keys");
     fx.select("Varis", &[0, 1]);
     fx.type_in(|view| view.search.clone(), "foto_0");
-    fx.act(|window, cx| window.press("ctrl-h", cx));
+    fx.act(|window, cx| window.press("secondary-h", cx));
     // Held, and the field is as it was, with the keys still its own.
     assert_eq!(held(&mut fx), ["Varis/foto_01.jpg", "Varis/foto_02.jpg"]);
     let field = fx.read(|view| view.search.clone());
@@ -549,7 +547,7 @@ fn hold_from_a_field_holds_and_does_nothing_else() {
     // In the menu of Add To the key holds too, and picks nothing there.
     fx.select("Nadal 2014", &[2]);
     fx.act(|window, cx| window.click("add-to-album", cx));
-    fx.act(|window, cx| window.press("ctrl-h", cx));
+    fx.act(|window, cx| window.press("secondary-h", cx));
     assert_eq!(held(&mut fx).len(), 3);
     assert_eq!(selected(&mut fx), ["2014 Nadal/foto_03.jpg"]);
     assert!(fx.read(|view| view.viewer.is_none()));

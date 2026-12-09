@@ -425,6 +425,19 @@ const PLAIN: &str = "Mosaic && !Input && !PopupMenu";
 /// have fields and menus too, and far fewer keys.
 const CREATING: &str = "Create && !Input && !PopupMenu";
 
+/// A key held with the modifier the system's own shortcuts have, which
+/// is also the one clicks follow. `secondary-` would say it, but
+/// `KeyBinding::new` does not know the system it is on.
+macro_rules! secondary {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
 /// Theme and keys, shared by the app and its tests.
 pub fn init(cx: &mut App) {
     Theme::change(ThemeMode::Light, None, cx);
@@ -440,47 +453,47 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("left", Previous, Some(PLAIN)),
         KeyBinding::new("right", Next, Some(PLAIN)),
         KeyBinding::new("enter", OpenSelected, Some(PLAIN)),
-        KeyBinding::new("ctrl-8", ToggleStar, Some("Mosaic")),
-        KeyBinding::new("ctrl-right", RotateClockwise, Some(PLAIN)),
-        KeyBinding::new("ctrl-left", RotateCounterClockwise, Some(PLAIN)),
-        KeyBinding::new("ctrl-z", Undo, Some(PLAIN)),
-        KeyBinding::new("ctrl-y", Redo, Some(PLAIN)),
-        KeyBinding::new("ctrl-s", Save, Some("Mosaic")),
-        KeyBinding::new("ctrl-shift-s", Export, Some("Mosaic")),
-        KeyBinding::new("ctrl-p", Print, Some("Mosaic")),
-        KeyBinding::new("ctrl-n", NewAlbum, Some("Mosaic")),
+        KeyBinding::new(secondary!("8"), ToggleStar, Some("Mosaic")),
+        KeyBinding::new(secondary!("right"), RotateClockwise, Some(PLAIN)),
+        KeyBinding::new(secondary!("left"), RotateCounterClockwise, Some(PLAIN)),
+        KeyBinding::new(secondary!("z"), Undo, Some(PLAIN)),
+        KeyBinding::new(secondary!("y"), Redo, Some(PLAIN)),
+        KeyBinding::new(secondary!("s"), Save, Some("Mosaic")),
+        KeyBinding::new(secondary!("shift-s"), Export, Some("Mosaic")),
+        KeyBinding::new(secondary!("p"), Print, Some("Mosaic")),
+        KeyBinding::new(secondary!("n"), NewAlbum, Some("Mosaic")),
         KeyBinding::new("f2", Rename, Some(PLAIN)),
         KeyBinding::new("delete", Delete, Some(PLAIN)),
         // Picasa's own key for Hold, which is why hiding has none.
-        KeyBinding::new("ctrl-h", Hold, Some("Mosaic")),
-        KeyBinding::new("ctrl-t", ToggleTags, Some("Mosaic")),
+        KeyBinding::new(secondary!("h"), Hold, Some("Mosaic")),
+        KeyBinding::new(secondary!("t"), ToggleTags, Some("Mosaic")),
         // Not from a field or a menu: the panel takes the place of the
         // one the field is in, and Enter is theirs with or without Alt.
         KeyBinding::new("alt-enter", ToggleProperties, Some(PLAIN)),
-        KeyBinding::new("ctrl-a", SelectAll, Some(PLAIN)),
-        KeyBinding::new("ctrl-=", ZoomIn, Some("Mosaic")),
-        KeyBinding::new("ctrl-+", ZoomIn, Some("Mosaic")),
-        KeyBinding::new("ctrl--", ZoomOut, Some("Mosaic")),
-        KeyBinding::new("ctrl-0", ZoomFit, Some("Mosaic")),
-        KeyBinding::new("ctrl-1", ZoomActual, Some("Mosaic")),
+        KeyBinding::new(secondary!("a"), SelectAll, Some(PLAIN)),
+        KeyBinding::new(secondary!("="), ZoomIn, Some("Mosaic")),
+        KeyBinding::new(secondary!("+"), ZoomIn, Some("Mosaic")),
+        KeyBinding::new(secondary!("-"), ZoomOut, Some("Mosaic")),
+        KeyBinding::new(secondary!("0"), ZoomFit, Some("Mosaic")),
+        KeyBinding::new(secondary!("1"), ZoomActual, Some("Mosaic")),
         KeyBinding::new("f11", FullScreen, Some("Mosaic")),
-        KeyBinding::new("ctrl-4", Slideshow, Some("Mosaic")),
+        KeyBinding::new(secondary!("4"), Slideshow, Some("Mosaic")),
         KeyBinding::new("space", PlayPause, Some(PLAIN)),
         // With the photo alone on the screen only these keys do anything:
-        // nothing shows what Delete or Ctrl+H would have done.
+        // nothing shows what Delete or Hold would have done.
         KeyBinding::new("escape", Back, Some(CREATING)),
         KeyBinding::new("delete", Delete, Some(CREATING)),
         KeyBinding::new("escape", Back, Some("Show")),
         KeyBinding::new("left", Previous, Some("Show")),
         KeyBinding::new("right", Next, Some("Show")),
         KeyBinding::new("space", PlayPause, Some("Show")),
-        KeyBinding::new("ctrl-=", ZoomIn, Some("Show")),
-        KeyBinding::new("ctrl-+", ZoomIn, Some("Show")),
-        KeyBinding::new("ctrl--", ZoomOut, Some("Show")),
-        KeyBinding::new("ctrl-0", ZoomFit, Some("Show")),
-        KeyBinding::new("ctrl-1", ZoomActual, Some("Show")),
+        KeyBinding::new(secondary!("="), ZoomIn, Some("Show")),
+        KeyBinding::new(secondary!("+"), ZoomIn, Some("Show")),
+        KeyBinding::new(secondary!("-"), ZoomOut, Some("Show")),
+        KeyBinding::new(secondary!("0"), ZoomFit, Some("Show")),
+        KeyBinding::new(secondary!("1"), ZoomActual, Some("Show")),
         KeyBinding::new("f11", FullScreen, Some("Show")),
-        KeyBinding::new("ctrl-4", Slideshow, Some("Show")),
+        KeyBinding::new(secondary!("4"), Slideshow, Some("Show")),
     ]);
 }
 

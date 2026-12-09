@@ -92,7 +92,7 @@ fn export_writes_copies_with_their_edits() {
 
     // foto_01 has no edits, foto_02 is cropped, foto_04 turned.
     fx.select("Estiu a la Costa Brava", &[0, 1, 3]);
-    fx.act(|window, cx| window.press("ctrl-shift-s", cx));
+    fx.act(|window, cx| window.press("secondary-shift-s", cx));
     let dialog = fx.export_dialog();
     // Where the app was told exports go, in a folder named as the one
     // the photos are from is shown.
@@ -216,7 +216,7 @@ fn export_settings_are_used_and_remembered() {
     );
     let mut fx = fx.restart();
     fx.select("Varis", &[0]);
-    fx.act(|window, cx| window.press("ctrl-shift-s", cx));
+    fx.act(|window, cx| window.press("secondary-shift-s", cx));
     let dialog = fx.export_dialog();
     let shown = fx.cx.update(|cx| {
         let dialog = dialog.read(cx);
@@ -277,7 +277,7 @@ fn export_says_what_it_left_out_or_changed() {
     // The open photo is exported alone, from the viewer too.
     fx.act(|window, cx| window.click("dialog-cancel", cx));
     fx.open("Varis", 2);
-    fx.act(|window, cx| window.press("ctrl-shift-s", cx));
+    fx.act(|window, cx| window.press("secondary-shift-s", cx));
     fx.act(|window, cx| window.click("dialog-ok", cx));
     assert_eq!(listing(&to), ["foto_02.jpg", "foto_03.jpg", "foto_06.jpg"]);
 }
@@ -338,7 +338,7 @@ fn export_keeps_out_of_the_folder_the_photos_are_in() {
 fn print_lays_out_the_sheets_and_hands_them_over() {
     let mut fx = Fixture::new("ui-print");
     fx.select("Nadal 2014", &[0, 1, 2, 3, 4, 5]);
-    fx.act(|window, cx| window.press("ctrl-p", cx));
+    fx.act(|window, cx| window.press("secondary-p", cx));
     let dialog = fx.print_dialog();
     // Whatever paper this computer's country uses.
     fx.act(|window, cx| window.click("print-a4", cx));

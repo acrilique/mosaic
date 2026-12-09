@@ -401,7 +401,7 @@ fn the_scan_is_held_resumed_and_switched_off() {
     // It is not work the app is busy with: a star is still written.
     assert!(!fx.read(|view| view.busy));
     fx.select("Varis", &[0]);
-    fx.act(|window, cx| window.press("ctrl-8", cx));
+    fx.act(|window, cx| window.press("secondary-8", cx));
     assert_eq!(fx.error(), None);
     assert_eq!(fx.section("Varis", "foto_01.jpg"), "star=yes\r\n");
     assert_eq!(fx.unscanned(), 30);
