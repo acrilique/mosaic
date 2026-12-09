@@ -259,7 +259,7 @@ fn export_says_what_it_left_out_or_changed() {
     fx.select("Varis", &[0, 1, 5]);
     fx.update(MosaicApp::export_dialog);
     fx.act(|window, cx| window.click("dialog-ok", cx));
-    let to = fx.dir.join("exports/Varis");
+    let to = fx.dir.join("exports").join("Varis");
     assert_eq!(listing(&to), ["foto_02.jpg", "foto_06.jpg"]);
     assert_eq!(
         fx.report(),
@@ -309,7 +309,7 @@ fn export_keeps_out_of_the_folder_the_photos_are_in() {
     let refused = format!(
         "Nothing was exported: {} is the folder the pictures are in. \
          Choose another location or folder name.",
-        photos.join("Varis/../Varis").display()
+        photos.join("Varis/..").join("Varis").display()
     );
     assert_eq!(fx.error(), Some(refused));
     assert_eq!(fx.report(), Vec::<String>::new());

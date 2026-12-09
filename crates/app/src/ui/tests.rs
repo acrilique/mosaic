@@ -268,6 +268,26 @@ pub(super) fn build_library(root: &Path) {
     }
 }
 
+/// The system's fonts, for text to be measured as the app measures it.
+///
+/// One for all the tests: each platform made to get them keeps files
+/// open, and with a platform per test the system's limit is reached.
+#[cfg(not(target_os = "macos"))]
+fn text_system() -> Arc<dyn gpui_kit::PlatformTextSystem> {
+    static FONTS: std::sync::OnceLock<Arc<dyn gpui_kit::PlatformTextSystem>> =
+        std::sync::OnceLock::new();
+    FONTS
+        .get_or_init(|| gpui_kit::platform::current_platform(true).text_system())
+        .clone()
+}
+
+/// The platform of a Mac can only be made on the main thread, which is
+/// not where tests run. Its fonts have no such need.
+#[cfg(target_os = "macos")]
+fn text_system() -> Arc<dyn gpui_kit::PlatformTextSystem> {
+    Arc::new(gpui_apple::AppleTextSystem::new())
+}
+
 impl Fixture {
     pub(super) fn new(name: &str) -> Self {
         let dir = temp_dir(name);
@@ -285,10 +305,20 @@ impl Fixture {
     pub(super) fn start_watching(dir: PathBuf, watch: bool) -> Self {
         let photos = dir.join("photos");
 
+        let shots = std::env::var_os("MOSAIC_SCREENSHOTS").map(PathBuf::from);
+        // Only pictures of the window need a GPU, and a machine that
+        // runs the tests by itself often has none.
+        let draws = shots.is_some();
         let mut cx = HeadlessAppContext::with_platform(
-            gpui_kit::platform::current_platform(true).text_system(),
+            text_system(),
             Arc::new(gpui_kit::assets::AllAssets),
-            gpui_kit::platform::current_headless_renderer,
+            move || {
+                if draws {
+                    gpui_kit::platform::current_headless_renderer()
+                } else {
+                    Ok(None)
+                }
+            },
         );
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -354,7 +384,6 @@ impl Fixture {
             )
         });
         let (window, view) = cx.foreground_executor().block_test(opening).unwrap();
-        let shots = std::env::var_os("MOSAIC_SCREENSHOTS").map(PathBuf::from);
         let mut fixture = Fixture {
             dir,
             cx,

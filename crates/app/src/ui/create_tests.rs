@@ -199,7 +199,7 @@ fn set_as_desktop_hands_over_the_picture_with_its_edits() {
 #[test]
 fn a_poster_is_cut_into_pictures_beside_the_photo() {
     let mut fx = Fixture::new("ui-poster");
-    let folder = fx.dir.join("photos/Varis");
+    let folder = fx.dir.join("photos").join("Varis");
     let before = std::fs::read(folder.join("foto_01.jpg")).unwrap();
     fx.select("Varis", &[0]);
     fx.update(MosaicApp::poster_dialog);
@@ -255,7 +255,7 @@ fn a_poster_is_cut_into_pictures_beside_the_photo() {
 #[test]
 fn add_to_screensaver_fills_the_album_and_its_folder() {
     let mut fx = Fixture::new("ui-screensaver");
-    let to = fx.dir.join("projects/Screensaver");
+    let to = fx.dir.join("projects").join("Screensaver");
     assert!(!fx.titles().contains(&"Screensaver".to_owned()));
     fx.select("Varis", &[0, 1]);
     fx.update(MosaicApp::add_to_screensaver);
@@ -325,7 +325,7 @@ fn add_to_screensaver_fills_the_album_and_its_folder() {
 #[test]
 fn export_as_html_page_asks_in_two_steps() {
     let mut fx = Fixture::new("ui-web");
-    let exports = fx.dir.join("projects/HTML Exports");
+    let exports = fx.dir.join("projects").join("HTML Exports");
     fx.select("Estiu a la Costa Brava", &[0]);
     fx.update(MosaicApp::web_dialog);
     let dialog: Entity<WebDialog> =
@@ -994,7 +994,11 @@ fn the_movie_maker_takes_clips_and_audio_and_creates() {
     fx.act(|window, cx| window.click("movie-create", cx));
     assert_eq!(fx.read(|view| view.error.clone()), None);
     assert!(fx.read(|view| view.movie().is_none() && !view.busy));
-    let made = fx.dir.join("projects/Movies/Nadal 2014.mp4");
+    let made = fx
+        .dir
+        .join("projects")
+        .join("Movies")
+        .join("Nadal 2014.mp4");
     assert!(made.is_file());
     let movies = fx.outside.movies.lock().unwrap().clone();
     assert_eq!(movies.len(), 1);

@@ -4792,6 +4792,7 @@ dependencies = [
  "dirs 7.0.0",
  "futures",
  "gpui-kit",
+ "gpui-pre-apple",
  "image",
  "intl_pluralrules",
  "mosaic-library",
