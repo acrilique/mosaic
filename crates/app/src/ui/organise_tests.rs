@@ -67,12 +67,14 @@ impl Fixture {
     pub(super) fn select(&mut self, title: &str, photos: &[usize]) {
         for (n, &photo) in photos.iter().enumerate() {
             let thumb = self.thumb(title, photo);
-            let modifiers = if n == 0 {
-                gpui_kit::Modifiers::default()
-            } else {
-                gpui_kit::Modifiers::control()
-            };
-            self.act(|window, cx| window.click_with_modifiers(thumb, modifiers, cx));
+            self.act(|window, cx| {
+                let modifiers = if n == 0 {
+                    gpui_kit::Modifiers::default()
+                } else {
+                    gpui_kit::Modifiers::secondary_key(cx)
+                };
+                window.click_with_modifiers(thumb, modifiers, cx);
+            });
         }
     }
 
@@ -144,7 +146,7 @@ fn albums_are_made_filled_emptied_and_deleted() {
     // Renamed in its properties, everywhere it is defined.
     let edited = token.clone();
     fx.update(move |view, window, cx| view.album_dialog(Some(&edited), window, cx));
-    fx.act(|window, cx| window.press("ctrl-a", cx));
+    fx.act(|window, cx| window.press("secondary-a", cx));
     fx.act(|window, cx| window.input("Viatges d'estiu", cx));
     fx.act(|window, cx| window.click("dialog-ok", cx));
     assert_eq!(fx.shown("Viatges d'estiu").len(), 3);
@@ -267,7 +269,7 @@ fn photos_are_renamed_moved_hidden_and_deleted() {
     // Picasa's batch rename: one name, numbered.
     fx.select("Estiu a la Costa Brava", &[0, 1, 3]);
     fx.act(|window, cx| window.press("f2", cx));
-    fx.act(|window, cx| window.press("ctrl-a", cx));
+    fx.act(|window, cx| window.press("secondary-a", cx));
     fx.act(|window, cx| window.input("Platja", cx));
     fx.shot("17-rename");
     fx.act(|window, cx| window.click("dialog-ok", cx));
@@ -368,7 +370,7 @@ fn the_viewer_follows_what_happens_to_its_photo() {
     };
     fx.open("Varis", 1);
     fx.act(|window, cx| window.press("f2", cx));
-    fx.act(|window, cx| window.press("ctrl-a", cx));
+    fx.act(|window, cx| window.press("secondary-a", cx));
     fx.act(|window, cx| window.input("Gat", cx));
     fx.act(|window, cx| window.click("dialog-ok", cx));
     assert_eq!(name(&mut fx).as_deref(), Some("Gat.jpg"));

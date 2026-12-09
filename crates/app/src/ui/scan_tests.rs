@@ -472,7 +472,7 @@ fn what_was_found_follows_a_photo_the_app_renames_or_writes_to() {
     // Renamed, the photo keeps what was found in it and what was
     // ignored of that.
     fx.act(|window, cx| window.press("f2", cx));
-    fx.act(|window, cx| window.press("ctrl-a", cx));
+    fx.act(|window, cx| window.press("secondary-a", cx));
     fx.act(|window, cx| window.input("cinc", cx));
     fx.act(|window, cx| window.click("dialog-ok", cx));
     assert_eq!(fx.error(), None);

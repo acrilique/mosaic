@@ -134,7 +134,7 @@ impl Fixture {
     /// Types into the field of one of the photo's faces, over what it had.
     pub(super) fn type_name(&mut self, face: usize, text: &str) {
         self.act(|window, cx| window.click(("face-name", face), cx));
-        self.act(|window, cx| window.press("ctrl-a", cx));
+        self.act(|window, cx| window.press("secondary-a", cx));
         self.act(|window, cx| window.input(text, cx));
     }
 
@@ -483,7 +483,7 @@ fn a_face_is_added_by_drawing_a_box_and_naming_it() {
     fx.act(|window, cx| window.input("jo", cx));
     assert_eq!(fx.read(|view| view.suggestions("jo", None, &[])), ["Joan"]);
     fx.shot("45-add-a-person-manually");
-    fx.act(|window, cx| window.press("ctrl-a", cx));
+    fx.act(|window, cx| window.press("secondary-a", cx));
     fx.act(|window, cx| window.input("Bernat", cx));
     fx.act(|window, cx| window.press("enter", cx));
     assert_eq!(fx.error(), None);
@@ -565,7 +565,7 @@ fn people_are_renamed_merged_and_removed() {
     );
     // Renamed under both ids Picasa knew him by, in each folder's ini.
     fx.update(|_, window, cx| MosaicApp::rename_person_dialog("Joan", window, cx));
-    fx.act(|window, cx| window.press("ctrl-a", cx));
+    fx.act(|window, cx| window.press("secondary-a", cx));
     fx.act(|window, cx| window.input("Joan Vila", cx));
     fx.shot("47-rename-person");
     fx.act(|window, cx| window.click("dialog-ok", cx));
@@ -597,7 +597,7 @@ fn people_are_renamed_merged_and_removed() {
 
     // Renamed to somebody else's name, Picasa asked whether to merge.
     fx.update(|_, window, cx| MosaicApp::rename_person_dialog("Pere", window, cx));
-    fx.act(|window, cx| window.press("ctrl-a", cx));
+    fx.act(|window, cx| window.press("secondary-a", cx));
     fx.act(|window, cx| window.input("joan vila", cx));
     fx.act(|window, cx| window.click("dialog-ok", cx));
     assert_eq!(fx.people().len(), 3, "not before the answer");

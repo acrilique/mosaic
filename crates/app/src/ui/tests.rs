@@ -560,7 +560,7 @@ fn library_view_selects_stars_and_rotates() {
     fx.act(|window, cx| {
         window.click_with_modifiers(
             ("thumb", row * 1000 + 2),
-            gpui_kit::Modifiers::control(),
+            gpui_kit::Modifiers::secondary_key(cx),
             cx,
         );
     });
@@ -873,7 +873,7 @@ fn save_revert_and_batch_edits() {
     fx.act(|window, cx| {
         window.click_with_modifiers(
             ("thumb", row * 1000 + 2),
-            gpui_kit::Modifiers::control(),
+            gpui_kit::Modifiers::secondary_key(cx),
             cx,
         );
     });
