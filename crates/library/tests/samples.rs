@@ -1,19 +1,25 @@
 //! Needs real photos, which are not in the repository. Set `MOSAIC_SAMPLES`
 //! to a directory holding `test/test/` (a folder edited in Picasa, with its
 //! `.picasa.ini`) and `test_export/test/` (Picasa's export of the same
-//! photos). Without it the test passes without checking anything.
+//! photos). The tests are left out of a plain `cargo test`, which would
+//! otherwise pass them without checking anything: ask for them with
+//! `--ignored`.
 
 use std::path::PathBuf;
 
 use mosaic_library::{Edits, render};
 use picasa_format::FolderMeta;
 
+fn samples() -> PathBuf {
+    std::env::var_os("MOSAIC_SAMPLES")
+        .map(PathBuf::from)
+        .expect("MOSAIC_SAMPLES is not set")
+}
+
 #[test]
+#[ignore = "needs MOSAIC_SAMPLES"]
 fn rendering_matches_picasa_exports() {
-    let Some(samples) = std::env::var_os("MOSAIC_SAMPLES").map(PathBuf::from) else {
-        eprintln!("MOSAIC_SAMPLES not set: nothing compared");
-        return;
-    };
+    let samples = samples();
     let edited = samples.join("test/test");
     let exported = samples.join("test_export/test");
     let meta = FolderMeta::load(&edited)
@@ -50,10 +56,9 @@ fn rendering_matches_picasa_exports() {
 }
 
 #[test]
+#[ignore = "needs MOSAIC_SAMPLES"]
 fn reads_the_caption_picasa_wrote() {
-    let Some(samples) = std::env::var_os("MOSAIC_SAMPLES").map(PathBuf::from) else {
-        return;
-    };
+    let samples = samples();
     // The sample photo was captioned "eme" in Picasa before the test edits.
     let meta = mosaic_library::metadata::read(&samples.join("test/test/a.jpg")).unwrap();
     assert_eq!(meta.caption.as_deref(), Some("eme"));

@@ -2015,10 +2015,11 @@ pub(crate) mod tests {
     /// Loads a real library and reports its size and how long it took. Needs
     /// `MOSAIC_SAMPLES_TREE` (a photo tree) and optionally `MOSAIC_PICASA_DIR`.
     #[test]
+    #[ignore = "needs MOSAIC_SAMPLES_TREE"]
     fn real_library_loads() {
-        let Some(tree) = std::env::var_os("MOSAIC_SAMPLES_TREE").map(PathBuf::from) else {
-            return;
-        };
+        let tree = std::env::var_os("MOSAIC_SAMPLES_TREE")
+            .map(PathBuf::from)
+            .expect("MOSAIC_SAMPLES_TREE is not set");
         let start = std::time::Instant::now();
         let mut library = load(&[tree], &find_picasa_dirs());
         let loaded = start.elapsed();
@@ -2199,10 +2200,11 @@ pub(crate) mod tests {
     /// with made-up looks for all of them. Needs `MOSAIC_SAMPLES_TREE`;
     /// says numbers only.
     #[test]
+    #[ignore = "needs MOSAIC_SAMPLES_TREE"]
     fn real_inis_make_people_and_examples() {
-        let Some(tree) = std::env::var_os("MOSAIC_SAMPLES_TREE").map(PathBuf::from) else {
-            return;
-        };
+        let tree = std::env::var_os("MOSAIC_SAMPLES_TREE")
+            .map(PathBuf::from)
+            .expect("MOSAIC_SAMPLES_TREE is not set");
         let mut dirs = Vec::new();
         ini_dirs(&tree, &mut dirs);
         let start = std::time::Instant::now();

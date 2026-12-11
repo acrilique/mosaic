@@ -165,10 +165,9 @@ fn old_contacts_section_has_no_names() {
 /// Every ini of a real library must come back out byte for byte. Needs
 /// `MOSAIC_SAMPLES`, with the ini files anywhere under its `ini` folder.
 #[test]
+#[ignore = "needs MOSAIC_SAMPLES"]
 fn real_library_round_trips() {
-    let Some(samples) = std::env::var_os("MOSAIC_SAMPLES") else {
-        return;
-    };
+    let samples = std::env::var_os("MOSAIC_SAMPLES").expect("MOSAIC_SAMPLES is not set");
     let mut pending = vec![std::path::PathBuf::from(samples).join("ini")];
     let (mut files, mut different) = (0, Vec::new());
     while let Some(dir) = pending.pop() {

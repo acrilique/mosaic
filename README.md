@@ -1011,6 +1011,12 @@ texts need one entry for each plural form the language has (`one`, `few`,
 It walks the folder tree and prints what it understood from every
 `.picasa.ini`, plus anything it did not recognise.
 
+The tests that need a real library are left out of a plain `cargo test`.
+To run them (`MOSAIC_SAMPLES` holds `ini`, `test` and `test_export`,
+`MOSAIC_SAMPLES_TREE` is a photo tree):
+
+    MOSAIC_SAMPLES=/path/to/samples MOSAIC_SAMPLES_TREE=/path/to/photos cargo test --workspace -- --ignored
+
 To build every thumbnail and see how long it takes (writes only to the
 cache directory, never to the photo tree):
 
