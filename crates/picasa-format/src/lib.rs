@@ -7,7 +7,9 @@
 //! The format knowledge here comes from community documentation, checked
 //! against a real library of 1,300 ini files written by Picasa 3.9 over
 //! fifteen years. `tests/fixtures/real_test_folder.picasa.ini` is one of
-//! those files, with only the person's name changed.
+//! those files, with only the person's name changed, and
+//! `tests/fixtures/library` has 31 more, with stand-ins for whatever says
+//! something of somebody (see `examples/sanitise.rs`).
 
 pub mod contacts;
 pub mod filters;

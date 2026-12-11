@@ -1,2 +1,7 @@
 # An album id from a Picasa ini used as a test fixture, not a credential.
 crates/picasa-format/tests/fixtures/real_test_folder.picasa.ini:generic-api-key:24
+# The same of the inis of a real library, where the sanitiser made them up.
+crates/picasa-format/tests/fixtures/library/0145.Picasa.ini:generic-api-key:172
+crates/picasa-format/tests/fixtures/library/0149.picasa.ini:generic-api-key:21
+crates/picasa-format/tests/fixtures/library/0149.picasa.ini:generic-api-key:33
+crates/picasa-format/tests/fixtures/library/0278.picasa.ini:generic-api-key:27

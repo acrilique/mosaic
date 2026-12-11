@@ -1011,6 +1011,18 @@ texts need one entry for each plural form the language has (`one`, `few`,
 It walks the folder tree and prints what it understood from every
 `.picasa.ini`, plus anything it did not recognise.
 
+To make copies of the ini files of a real library that say nothing of
+anybody (names, addresses, ids, file and folder names are replaced by
+stand-ins of the same shape, the rest is kept byte for byte):
+
+    cargo run -p picasa-format --example sanitise -- /path/to/inis /path/to/out
+
+Its summary lists what it replaced without knowing what it was: look at
+that, and at the output, before sharing it. The files in
+`crates/picasa-format/tests/fixtures/library` were made this way: 31 of the
+1,308 of one library, chosen so that every key, filter and form of line
+found in it is in one of them.
+
 The tests that need a real library are left out of a plain `cargo test`.
 To run them (`MOSAIC_SAMPLES` holds `ini`, `test` and `test_export`,
 `MOSAIC_SAMPLES_TREE` is a photo tree):
