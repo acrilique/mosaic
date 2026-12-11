@@ -1,6 +1,8 @@
 ---
 default_language_version:
     python: python3
+# Picasa's own bytes, which no hook is to put right.
+exclude: ^crates/picasa-format/tests/fixtures/library/
 repos:
     - repo: https://github.com/pre-commit/pre-commit-hooks
       rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
