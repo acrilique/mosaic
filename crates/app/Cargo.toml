@@ -16,11 +16,29 @@ sys-locale = "0.3"
 intl_pluralrules = "7.0.2"
 unic-langid = "0.9.6"
 futures = "0.3"
+cargo-packager-updater = { version = "0.2.3", optional = true }
 
 [features]
 default = ["raw-develop"]
 # See the library's feature of the same name.
 raw-develop = ["mosaic-library/raw-develop"]
+# Only for what the release workflow packages: a build that is put in
+# place by other means cannot replace itself, and asks nothing of the
+# network.
+self-update = ["dep:cargo-packager-updater"]
+
+# Installers are built with `cargo packager --release` (see
+# .github/workflows/release.yml).
+[package.metadata.packager]
+product-name = "Mosaic"
+identifier = "com.acrilique.mosaic"
+publisher = "acrilique"
+copyright = "Copyright 2026 Lluc Simó Margalef"
+category = "Photography"
+icons = ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/512x512.png", "icons/icon.ico"]
+
+[package.metadata.packager.macos]
+signing-identity = "Developer ID Application: Lluc Simó Margalef (BJPC4PHT7X)"
 
 [dev-dependencies]
 mosaic-library = { path = "../library", default-features = false, features = ["test-support"] }

@@ -4,6 +4,7 @@ mod model;
 mod state;
 mod tray;
 mod ui;
+mod update;
 
 use std::path::PathBuf;
 

@@ -64,6 +64,8 @@ menu:
     pause_face_scan: Pause Face Scan
     resume_face_scan: Resume Face Scan
     name_tags: Name Tags…
+    check_for_updates: Check for Updates…
+    check_updates_at_start: Check for Updates at Startup
     zoom_fit: Fit Picture to View
     zoom_actual: Actual Size
     full_screen: Full Screen
@@ -704,3 +706,18 @@ histogram:
     focal_length: 'Focal Length: %{length}'
     equivalent: '(35mm equivalent: %{length})'
     iso: 'ISO: %{iso}'
+update:
+    title: Update Mosaic
+    checking: Checking for updates…
+    latest: Mosaic %{version} is the latest version.
+    no_answer: Mosaic could not find out whether there is a newer version.
+    out: Mosaic %{new} is out. This is Mosaic %{current}.
+    install: Download
+    later: Later
+    fetching: Downloading Mosaic %{version}…
+    not_fetched: The new version could not be downloaded.
+    ready: Mosaic %{version} is downloaded. Restart Mosaic to install it.
+    restart: Restart Now
+    working: Mosaic is still working. Restart it to update once that is done.
+    installing: Installing Mosaic %{version}…
+    not_installed: The new version could not be installed.

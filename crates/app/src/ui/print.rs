@@ -51,6 +51,9 @@ pub trait Outside: Send + Sync {
     /// What can take a picture or a clip out of a video, if the
     /// computer has it.
     fn video(&self) -> Option<Arc<dyn mosaic_library::video::Tools>>;
+    /// What knows of newer versions of the app and can put one in its
+    /// place, if this copy of it is one that can be replaced.
+    fn updates(&self) -> Option<Arc<dyn crate::update::Updates>>;
 }
 
 pub struct System;
@@ -81,6 +84,10 @@ impl Outside for System {
     fn video(&self) -> Option<Arc<dyn mosaic_library::video::Tools>> {
         let found = mosaic_library::video::Ffmpeg::find(Path::new("ffmpeg"))?;
         Some(Arc::new(found))
+    }
+
+    fn updates(&self) -> Option<Arc<dyn crate::update::Updates>> {
+        crate::update::system()
     }
 }
 

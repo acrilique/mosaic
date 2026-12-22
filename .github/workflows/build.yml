@@ -7,6 +7,8 @@ on:
     pull_request:
         branches: [main]
     workflow_dispatch:
+    # A release runs the tests first.
+    workflow_call:
 permissions: {}
 
 concurrency:

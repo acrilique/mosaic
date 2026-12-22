@@ -43,6 +43,47 @@ pub(super) struct Recorded {
     pub no_video: std::sync::atomic::AtomicBool,
     /// What was asked of what takes pictures out of videos.
     pub projected: Arc<Mutex<Vec<Asked>>>,
+    /// What the releases say, in a copy of the app that can be replaced.
+    pub releases: Mutex<Option<String>>,
+    /// What was fetched, installed and started of them.
+    pub updated: Arc<Mutex<Vec<String>>>,
+}
+
+/// Stands in for the releases: what they say is the newest version on
+/// the first line, and its notes on the others. Nothing says there is
+/// none newer, `unreachable` that they cannot be asked, and a version
+/// that begins with `torn` cannot be fetched.
+struct Releases(String, Arc<Mutex<Vec<String>>>);
+
+impl crate::update::Updates for Releases {
+    fn newer(&self) -> std::io::Result<Option<crate::update::Release>> {
+        let Some((version, notes)) = self.0.split_once('\n') else {
+            return match self.0.as_str() {
+                "" => Ok(None),
+                why => Err(std::io::Error::other(why.to_owned())),
+            };
+        };
+        let (fetched, log) = (version.to_owned(), self.1.clone());
+        Ok(Some(crate::update::Release {
+            version: version.to_owned(),
+            notes: notes.to_owned(),
+            fetch: Box::new(move || {
+                log.lock().unwrap().push(format!("fetch {fetched}"));
+                if fetched.starts_with("torn") {
+                    return Err(std::io::Error::other("cut short"));
+                }
+                Ok(Box::new(move || {
+                    log.lock().unwrap().push(format!("install {fetched}"));
+                    Ok(())
+                }) as crate::update::Install)
+            }),
+        }))
+    }
+
+    fn restart(&self) -> std::io::Result<()> {
+        self.1.lock().unwrap().push("restart".to_owned());
+        Ok(())
+    }
 }
 
 /// Something asked of the stand-in for ffmpeg about a video.
@@ -197,11 +238,20 @@ impl Outside for Recorded {
         let none = self.no_video.load(std::sync::atomic::Ordering::Relaxed);
         (!none).then(|| Arc::new(Projector(self.projected.clone())) as _)
     }
+
+    fn updates(&self) -> Option<Arc<dyn crate::update::Updates>> {
+        let say = self.releases.lock().unwrap().clone()?;
+        Some(Arc::new(Releases(say, self.updated.clone())))
+    }
 }
 
 /// A file of this name beside the photos' folder makes the computer of
 /// the test one without ffmpeg.
 pub(super) const NO_FFMPEG: &str = "no-ffmpeg";
+
+/// A file of this name there makes the app of the test a copy that can
+/// be replaced by a newer one, and is what the releases say.
+pub(super) const RELEASES: &str = "releases";
 
 /// A picture with some structure, so thumbnails are easy to tell apart.
 fn picture(width: u32, height: u32, seed: u32) -> RgbImage {
@@ -354,6 +404,7 @@ impl Fixture {
             outside.no_video.store(true, relaxed);
             outside.no_encoder.store(true, relaxed);
         }
+        *outside.releases.lock().unwrap() = std::fs::read_to_string(dir.join(RELEASES)).ok();
         let shared = outside.clone();
         let opening = cx.update(|cx| {
             gpui_kit::open_window(

@@ -60,6 +60,8 @@ menu:
     pause_face_scan: Atura la cerca de cares
     resume_face_scan: Reprèn la cerca de cares
     name_tags: Etiquetes de nom…
+    check_for_updates: Cerca actualitzacions…
+    check_updates_at_start: Cerca actualitzacions en iniciar
     zoom_fit: Ajusta la imatge a la vista
     zoom_actual: Mida real
     full_screen: Pantalla completa
@@ -701,3 +703,18 @@ histogram:
     focal_length: 'Distància focal: %{length}'
     equivalent: '(equivalent a 35 mm: %{length})'
     iso: 'ISO: %{iso}'
+update:
+    title: Actualitza Mosaic
+    checking: S'estan cercant actualitzacions…
+    latest: Mosaic %{version} és la darrera versió.
+    no_answer: Mosaic no ha pogut saber si hi ha una versió més nova.
+    out: Ha sortit Mosaic %{new}. Aquest és Mosaic %{current}.
+    install: Baixa
+    later: Més tard
+    fetching: S'està baixant Mosaic %{version}…
+    not_fetched: No s'ha pogut baixar la versió nova.
+    ready: S'ha baixat Mosaic %{version}. Reinicia Mosaic per instal·lar-lo.
+    restart: Reinicia ara
+    working: Mosaic encara està treballant. Reinicia'l per actualitzar-lo quan hagi acabat.
+    installing: S'està instal·lant Mosaic %{version}…
+    not_installed: No s'ha pogut instal·lar la versió nova.
