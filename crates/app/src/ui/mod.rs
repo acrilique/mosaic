@@ -47,6 +47,9 @@ mod tests;
 mod tray;
 #[cfg(test)]
 mod tray_tests;
+mod update;
+#[cfg(test)]
+mod update_tests;
 mod video;
 #[cfg(test)]
 mod video_tests;
@@ -310,6 +313,10 @@ pub struct MosaicApp {
     /// the movie being made.
     create: create::State,
     outside: Arc<dyn Outside>,
+    /// What knows of newer versions, in a copy of the app that can be
+    /// replaced by one.
+    updates: Option<Arc<dyn crate::update::Updates>>,
+    update: update::State,
     /// What reads the pictures of videos, if this computer has it.
     video: Option<Arc<dyn mosaic_library::video::Tools>>,
     /// The bar under an open video: the moment of it that is shown.
@@ -517,6 +524,7 @@ impl MosaicApp {
         let settings_file = state_file("settings.ini");
         let settings = settings_file.as_deref().map_or_default(Settings::load);
         let (create, video) = (create::State::new(&config), config.outside.video());
+        let updates = config.outside.updates();
         let mut view = MosaicApp {
             focus,
             roots: config.roots,
@@ -569,6 +577,8 @@ impl MosaicApp {
             print_dir: config.cache_dir.join("print"),
             create,
             outside: config.outside,
+            updates,
+            update: update::State::default(),
             video,
             video_slider,
             report: None,
@@ -594,6 +604,7 @@ impl MosaicApp {
             _subscriptions: subscriptions,
         };
         view.open_index(window, cx);
+        view.look_for_update_at_start(window, cx);
         view
     }
 

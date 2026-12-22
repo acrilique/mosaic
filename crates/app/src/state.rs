@@ -452,6 +452,8 @@ pub struct Settings {
     /// It was said once that this computer has nothing to show videos
     /// with, and is not said again.
     pub told_of_ffmpeg: bool,
+    /// Whether the app asks, when it starts, if a newer version is out.
+    pub check_updates: bool,
 }
 
 /// The display times Picasa's slideshow offered.
@@ -473,6 +475,7 @@ impl Default for Settings {
             print: PrintSettings::default(),
             create: CreateSettings::default(),
             told_of_ffmpeg: false,
+            check_updates: true,
         }
     }
 }
@@ -482,6 +485,7 @@ const FACES: &str = "Faces";
 const SLIDESHOW: &str = "Slideshow";
 const EXPORT: &str = "Export";
 const PRINT: &str = "Print";
+const UPDATES: &str = "Updates";
 
 impl Settings {
     pub fn load(file: &Path) -> Self {
@@ -574,6 +578,10 @@ impl Settings {
             },
             create: CreateSettings::load(&doc),
             told_of_ffmpeg: on("told_of_ffmpeg"),
+            check_updates: doc
+                .section(UPDATES)
+                .and_then(|section| section.get("check"))
+                .map_or(defaults.check_updates, |check| check == "yes"),
         }
     }
 
@@ -603,6 +611,8 @@ impl Settings {
         section.set("suggest", &format!("{:.2}", self.alike.suggest));
         doc.section_or_insert(SLIDESHOW)
             .set("seconds", &self.slideshow_seconds.to_string());
+        doc.section_or_insert(UPDATES)
+            .set("check", yes_no(self.check_updates));
 
         let section = doc.section_or_insert(EXPORT);
         let location = self.export.location.as_ref();

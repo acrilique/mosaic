@@ -63,38 +63,60 @@ impl MosaicApp {
                 let view = view.clone();
                 let detecting = self.settings.face_detection;
                 let (paused, left) = (self.face_scan.paused, self.face_scan.left());
+                let updates = self
+                    .updates
+                    .is_some()
+                    .then_some(self.settings.check_updates);
                 move |menu: PopupMenu, _, _| {
-                    menu.item(menu_item(
-                        &view,
-                        tr!("menu.folder_manager"),
-                        MosaicApp::folder_manager_dialog,
-                    ))
-                    .separator()
-                    .item(
-                        menu_item(
+                    let menu = menu
+                        .item(menu_item(
                             &view,
-                            tr!("menu.face_detection"),
-                            MosaicApp::toggle_face_detection,
+                            tr!("menu.folder_manager"),
+                            MosaicApp::folder_manager_dialog,
+                        ))
+                        .separator()
+                        .item(
+                            menu_item(
+                                &view,
+                                tr!("menu.face_detection"),
+                                MosaicApp::toggle_face_detection,
+                            )
+                            .checked(detecting),
                         )
-                        .checked(detecting),
-                    )
-                    .item(
-                        menu_item(
+                        .item(
+                            menu_item(
+                                &view,
+                                if paused {
+                                    tr!("menu.resume_face_scan")
+                                } else {
+                                    tr!("menu.pause_face_scan")
+                                },
+                                MosaicApp::toggle_face_scan,
+                            )
+                            .disabled(!detecting || left == 0),
+                        )
+                        .item(menu_item(
                             &view,
-                            if paused {
-                                tr!("menu.resume_face_scan")
-                            } else {
-                                tr!("menu.pause_face_scan")
-                            },
-                            MosaicApp::toggle_face_scan,
+                            tr!("menu.name_tags"),
+                            MosaicApp::name_tags_dialog,
+                        ));
+                    let Some(at_start) = updates else {
+                        return menu;
+                    };
+                    menu.separator()
+                        .item(menu_item(
+                            &view,
+                            tr!("menu.check_for_updates"),
+                            MosaicApp::check_for_updates,
+                        ))
+                        .item(
+                            menu_item(
+                                &view,
+                                tr!("menu.check_updates_at_start"),
+                                MosaicApp::toggle_update_check,
+                            )
+                            .checked(at_start),
                         )
-                        .disabled(!detecting || left == 0),
-                    )
-                    .item(menu_item(
-                        &view,
-                        tr!("menu.name_tags"),
-                        MosaicApp::name_tags_dialog,
-                    ))
                 }
             }))
     }

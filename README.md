@@ -55,6 +55,45 @@ everything else Mosaic is built from. It is a feature of the build,
 Without it RAW files are still shown, from the picture the camera put
 inside each (see RAW files, below), and never larger than that.
 
+## Installing
+
+Every [release](https://github.com/acrilique/mosaic/releases) has an
+installer for Windows (`.msi`), a disk image for each kind of Mac (`.dmg`,
+`aarch64` for Apple's processors and `x64` for Intel's) and an AppImage
+for Linux, which is made executable and run from wherever it is kept. The
+Mac ones are signed and notarised; Windows warns of the installer, which
+is not signed.
+
+A copy installed from one of these asks GitHub, when it starts, whether a
+newer release is out: one request for a small file, which says nothing of
+the computer or the library. If there is one, a dialog says so with what
+the release says is new, and nothing more happens unless it is told to:
+Download fetches the new version, which is used only if it carries the
+signature of the release workflow, and Restart Now puts it in place and
+starts it. Windows asks for permission then, as it did for the installer.
+Tools > Check for Updates… asks at any time, and Tools > Check for
+Updates at Startup turns the asking off.
+
+A copy built as above has neither entry in its Tools menu and asks
+nothing of the network: it could not replace itself. The releases are
+built with `--features self-update`.
+
+### Making a release
+
+Set the version in `Cargo.toml`, tag that commit `v` and the version, and
+push the tag. The Release workflow runs the tests, builds and signs the
+installers, and drafts a release with them and with `latest.json`, which
+is what the installed copies read. They find it once the draft is
+published, and never as a draft or a pre-release.
+
+The workflow needs these secrets: `UPDATE_PRIVATE_KEY` (and
+`UPDATE_PRIVATE_KEY_PASSWORD` if it has one), the other half of
+`crates/app/update.pub`, made with `cargo packager signer generate`; and
+for the Mac, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,
+`APPLE_API_KEY`, `APPLE_API_ISSUER` and `APPLE_API_KEY_BASE64`. Whoever
+has the first can have every installed copy run what they like: with
+another key, copies installed before can no longer be updated.
+
 ## Running
 
     cargo run --release -p mosaic                    # remembers folders added with "Add Folder…"

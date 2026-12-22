@@ -20,6 +20,8 @@ impl MosaicApp {
             error.clone()
         } else if let Some(notice) = self.notice.as_ref().filter(|_| !self.busy) {
             notice.clone()
+        } else if let Some(doing) = &self.update.doing {
+            doing.clone()
         } else if let Some(progress) = &self.create.movie_progress {
             let percent = progress.percent.load(std::sync::atomic::Ordering::Relaxed);
             t!("status.movie", percent = percent).into_owned()
