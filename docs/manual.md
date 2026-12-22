@@ -107,9 +107,11 @@ cannot be undone with Ctrl+Z, which is about edits.
 Mosaic looks for faces in every photo of the library and works out which
 of them look alike, on this computer alone: nothing is sent anywhere.
 
-- The scan starts once the library has been read and runs behind everything
-  else, on a quarter of the processors. The status bar says how far it is,
-  with a button to pause it. Tools > Enable Face Detection switches it off;
+- The scan starts once every photo has been read for its date, caption and
+  tags, which on a large library takes a while the first time; the status
+  bar says how far that is. The scan then runs behind everything else, on a
+  quarter of the processors. The status bar says how far it is, with a
+  button to pause it. Tools > Enable Face Detection switches it off;
   what was found before is still shown.
 - "Unnamed", at the end of the people on the left, shows the faces nobody
   has named: those that look like one person's together, each group with a
