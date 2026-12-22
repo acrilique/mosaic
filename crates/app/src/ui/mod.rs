@@ -262,6 +262,10 @@ pub struct MosaicApp {
     watcher: Option<mosaic_library::watch::Watcher>,
     scan_task: Option<Task<()>>,
     read_task: Option<Task<()>>,
+    /// How many of the photos being read have been, and of how many: the
+    /// search for faces waits for the last, which on a first run is long
+    /// enough to look like it is not going to start.
+    reading: Option<(usize, usize)>,
     watch_task: Option<Task<()>>,
     index_task: Option<Task<()>>,
     collapsed: [bool; 3],
@@ -547,6 +551,7 @@ impl MosaicApp {
             watcher: None,
             scan_task: None,
             read_task: None,
+            reading: None,
             watch_task: None,
             index_task: None,
             collapsed: [false; 3],
@@ -895,9 +900,12 @@ impl MosaicApp {
     /// their dates, captions and tags; then saves the index.
     fn read_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let unread = self.library.unread();
+        let total = unread.len();
+        self.reading = (total > 0).then_some((0, total));
         self.read_task = Some(cx.spawn_in(window, async move |view, cx| {
-            for batch in unread.chunks(READ_BATCH) {
+            for (batch_index, batch) in unread.chunks(READ_BATCH).enumerate() {
                 let batch = batch.to_vec();
+                let done = batch_index * READ_BATCH + batch.len();
                 let read = cx
                     .background_spawn(async move {
                         let paths: Vec<PathBuf> = batch.iter().map(|(p, _)| p.clone()).collect();
@@ -909,6 +917,7 @@ impl MosaicApp {
                     })
                     .await;
                 let applied = view.update(cx, |view, cx| {
+                    view.reading = (done < total).then_some((done, total));
                     view.library_will_change();
                     view.library.set_embedded(read);
                     view.library_changed(cx);

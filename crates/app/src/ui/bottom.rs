@@ -84,6 +84,7 @@ impl MosaicApp {
                     .child(SharedString::from(text)),
             )
             .children(self.render_movie_stop(cx))
+            .children(self.render_reading())
             .children(self.render_face_scan(cx))
     }
 

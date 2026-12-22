@@ -291,6 +291,24 @@ impl MosaicApp {
         })
     }
 
+    /// What the status bar says while the photos are read for their
+    /// dates, captions and tags.
+    pub(super) fn reading_note(&self) -> Option<String> {
+        let (done, total) = self.reading?;
+        Some(t!("status.reading", done = done, total = total).into_owned())
+    }
+
+    pub(super) fn render_reading(&self) -> Option<impl IntoElement> {
+        let text = self.reading_note()?;
+        Some(
+            div()
+                .id("reading")
+                .test_support()
+                .flex_shrink_0()
+                .child(SharedString::from(text)),
+        )
+    }
+
     /// The note at the right end of the status bar, with the button that
     /// holds the scan and lets it go on.
     pub(super) fn render_face_scan(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {

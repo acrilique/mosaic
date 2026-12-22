@@ -599,3 +599,27 @@ fn photos_that_are_gone_leave_the_cache_but_not_the_ignored() {
     assert_eq!(fx.ignored_file(), ignored);
     assert_eq!(fx.error(), None);
 }
+
+#[test]
+fn the_status_bar_says_how_far_the_reading_of_the_photos_is() {
+    let mut fx = Fixture::new("ui-reading-note");
+    let drawn = |fx: &mut Fixture| {
+        let mut drawn = false;
+        fx.act(|window, _| drawn = window.try_find("reading").is_some());
+        drawn
+    };
+    // Every photo was read before the scan for faces could start.
+    assert_eq!(fx.read(|view| view.library.unread().len()), 0);
+    assert_eq!(fx.read(MosaicApp::reading_note), None);
+    assert!(!drawn(&mut fx));
+
+    fx.update(|view, _, cx| {
+        view.reading = Some((1000, 5000));
+        cx.notify();
+    });
+    assert_eq!(
+        fx.read(MosaicApp::reading_note).as_deref(),
+        Some("Reading the pictures… 1000 of 5000")
+    );
+    assert!(drawn(&mut fx));
+}
