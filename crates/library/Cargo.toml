@@ -2,6 +2,7 @@
 name = "mosaic-library"
 description = "Photo library: folder scanning, edit rendering and the thumbnail cache"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 
 [dependencies]

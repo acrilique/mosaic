@@ -2,6 +2,7 @@
 name = "picasa-format"
 description = "Lossless reader/writer for the metadata files Picasa leaves next to photos"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 
 [dependencies]
