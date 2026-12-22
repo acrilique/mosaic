@@ -386,7 +386,7 @@ fn the_thresholds_are_the_users() {
 
 #[test]
 fn many_faces_are_compared_in_reasonable_time() {
-    // Not a measurement (see the README for those): only that nothing
+    // Not a measurement (see docs/faces.md for those): only that nothing
     // here grows with the square of the faces of a group.
     let mut engine = Likeness::default();
     let started = std::time::Instant::now();
