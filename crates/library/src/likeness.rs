@@ -96,7 +96,7 @@ pub struct Thresholds {
     pub suggest: f32,
 }
 
-/// The defaults, chosen on the photographs described in the README.
+/// The defaults, chosen on the photographs described in docs/faces.md.
 impl Default for Thresholds {
     fn default() -> Self {
         Thresholds {

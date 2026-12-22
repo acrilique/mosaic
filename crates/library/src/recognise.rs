@@ -56,7 +56,7 @@ const TEMPLATE_MIDDLE: [f32; 2] = [56.0262, 71.9008];
 pub const FULL_WIDTH: f32 = 84.0;
 
 /// A face at least this wide in the detector's picture of its photo is
-/// described from that picture: on the photographs the README tells of,
+/// described from that picture: on the photographs docs/faces.md tells of,
 /// what is said of a face stops getting better at about 44 pixels, and
 /// reading a photo again, larger, takes as long as looking for faces in
 /// it did.
@@ -65,8 +65,8 @@ pub const ENOUGH: f32 = 48.0;
 /// A face narrower than this many pixels, in the largest picture its
 /// file gives, is not described. Under it what is said of a face gets
 /// worse quickly, even of faces made small from sharp ones, as on the
-/// photographs the README tells of; a face that is small in a real photo
-/// is seldom sharp.
+/// photographs docs/faces.md tells of; a face that is small in a real
+/// photo is seldom sharp.
 pub const SMALLEST: f32 = 36.0;
 
 /// The longer side of the picture a photo is read at, at most, to give
