@@ -90,7 +90,9 @@ The workflow needs these secrets: `UPDATE_PRIVATE_KEY` (and
 `UPDATE_PRIVATE_KEY_PASSWORD` if it has one), the other half of
 `crates/app/update.pub`, made with `cargo packager signer generate`; and
 for the Mac, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,
-`APPLE_API_KEY`, `APPLE_API_ISSUER` and `APPLE_API_KEY_BASE64`. Whoever
+`APPLE_API_KEY`, `APPLE_API_ISSUER` and `APPLE_API_KEY_BASE64`. Without
+`APPLE_CERTIFICATE` a release is made for Windows and Linux alone, and
+the copies on a Mac are told of none. Whoever
 has the first can have every installed copy run what they like: with
 another key, copies installed before can no longer be updated.
 

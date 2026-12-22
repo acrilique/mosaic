@@ -13,19 +13,38 @@ jobs:
             contents: read
         uses: ./.github/workflows/build.yml
 
+    # A Mac only opens what is signed and notarised: without what that
+    # takes, a release is made for the other systems alone.
+    plan:
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions: {}
+        outputs:
+            systems: ${{ steps.systems.outputs.systems }}
+            without: ${{ steps.systems.outputs.without }}
+        steps:
+            # Not the latest Ubuntu: its glibc leaves older systems out.
+            # On a Mac, the bundle is what a running app is replaced with.
+            - name: Choose the systems
+              id: systems
+              run: |
+                  systems='{"os":"ubuntu-24.04","formats":"appimage"},{"os":"windows-latest","formats":"wix"}'
+                  if [ -n "${APPLE_CERTIFICATE}" ]; then
+                      systems="${systems},{\"os\":\"macos-latest\",\"formats\":\"app,dmg\"}"
+                  else
+                      echo "without=macos" >> "${GITHUB_OUTPUT}"
+                      echo "::warning::No APPLE_CERTIFICATE: nothing is built for the Mac."
+                  fi
+                  echo "systems=[${systems}]" >> "${GITHUB_OUTPUT}"
+              env:
+                  APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+
     build:
+        needs: plan
         strategy:
             fail-fast: false
             matrix:
-                include:
-                    # Not the latest Ubuntu: its glibc leaves older systems out.
-                    - os: ubuntu-24.04
-                      formats: appimage
-                    - os: windows-latest
-                      formats: wix
-                    # The bundle is what a running app is replaced with.
-                    - os: macos-latest
-                      formats: app,dmg
+                include: ${{ fromJSON(needs.plan.outputs.systems) }}
         runs-on: ${{ matrix.os }}
         timeout-minutes: 90
         permissions:
@@ -182,7 +201,7 @@ jobs:
 
     release:
         if: github.ref_type == 'tag'
-        needs: [test, build]
+        needs: [plan, test, build]
         runs-on: ubuntu-latest
         timeout-minutes: 10
         permissions:
@@ -205,12 +224,14 @@ jobs:
               run: |
                   gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
                       -f tag_name="${TAG}" --jq .body > notes.md
+                  # shellcheck disable=SC2086
                   python3 .github/scripts/manifest.py dist "${TAG}" "${GITHUB_REPOSITORY}" notes.md \
-                      > dist/latest.json
+                      ${WITHOUT} > dist/latest.json
                   rm dist/*.sig
               env:
                   GH_TOKEN: ${{ github.token }}
                   TAG: ${{ github.ref_name }}
+                  WITHOUT: ${{ needs.plan.outputs.without }}
 
             # The app finds a release once it is published, and not as a
             # draft or a pre-release.
