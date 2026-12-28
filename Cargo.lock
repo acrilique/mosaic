@@ -4841,7 +4841,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cargo-packager-updater",
  "chrono",
@@ -4861,7 +4861,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-library"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "fontdb 0.24.0",
@@ -5940,7 +5940,7 @@ dependencies = [
 
 [[package]]
 name = "picasa-format"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "pico-args"
