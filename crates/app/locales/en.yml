@@ -362,6 +362,14 @@ people:
     add_manually: Add a person manually
     remove_name: Take the name off this face
     ignore_face: Ignore this face
+    ignore_these:
+        one: Ignore %{n} Face
+        other: Ignore These %{n}
+    ignore_title: Ignore Faces
+    ignore_ok: Ignore
+    ignore_question:
+        one: Ignore %{n} face? The People panel of its picture can bring it back.
+        other: Ignore %{n} faces? The People panel of each picture can bring its faces back.
     ignored: Ignored
     restore_face: Stop ignoring
     is_this: Is this %{name}?

@@ -1282,6 +1282,7 @@ impl MosaicApp {
     fn library_changed(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
         self.release_hidden();
+        self.release_faces();
         cx.notify();
         self.compare_faces(cx);
         // Filtering and sorting come through here too, and leave the
@@ -1374,6 +1375,7 @@ impl MosaicApp {
             self.open_photo(key, id, window, cx);
             return;
         }
+        self.alike.picked.clear();
         let modifiers = event.modifiers();
         let range_from = match &self.range_start {
             Some((start_key, start)) if modifiers.shift && *start_key == key => Some(*start),
@@ -1456,6 +1458,8 @@ impl MosaicApp {
         self.commit_caption(window, cx);
         self.end_show(window, cx);
         self.notice = None;
+        self.alike.picked.clear();
+        cx.notify();
         if let Some(mut viewer) = self.viewer.take() {
             let faces = viewer.take_faces();
             let images = viewer.image.into_iter().chain(viewer.previews);
@@ -1463,7 +1467,6 @@ impl MosaicApp {
                 cx.drop_image(image, Some(window));
             }
             self.focus.focus(window, cx);
-            cx.notify();
         }
     }
 

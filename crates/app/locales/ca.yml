@@ -357,6 +357,14 @@ people:
     add_manually: Afegeix una persona a mà
     remove_name: Treu el nom d'aquesta cara
     ignore_face: Ignora aquesta cara
+    ignore_these:
+        one: Ignora %{n} cara
+        other: Ignora aquestes %{n}
+    ignore_title: Ignora les cares
+    ignore_ok: Ignora
+    ignore_question:
+        one: Voleu ignorar %{n} cara? La podreu recuperar al tauler Persones de la seva foto.
+        other: Voleu ignorar %{n} cares? Les podreu recuperar al tauler Persones de cada foto.
     ignored: Ignorades
     restore_face: Deixa d'ignorar
     is_this: És %{name}?

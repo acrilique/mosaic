@@ -83,6 +83,7 @@ impl MosaicApp {
                     .when(self.error.is_some(), |this| this.text_color(color(ERROR)))
                     .child(SharedString::from(text)),
             )
+            .children(self.render_ignore_picked(cx))
             .children(self.render_movie_stop(cx))
             .children(self.render_face_scan(cx))
     }

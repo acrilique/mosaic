@@ -24,7 +24,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task,
     TestSupportExt as _, Window, div, img, px,
 };
-use mosaic_library::likeness::{self, Known, Likeness, Thresholds};
+use mosaic_library::likeness::{self, FaceId, Known, Likeness, Thresholds};
 use picasa_format::folder::contact_name;
 use picasa_format::{Face, Rect64, contacts};
 
@@ -89,6 +89,10 @@ pub(super) struct Alike {
     /// What "Undo" on a person's page takes back, until the app is
     /// closed or the next Confirm All.
     confirmed: Option<Confirmed>,
+    /// The faces picked under "Unnamed", to be ignored at once.
+    pub picked: HashSet<FaceId>,
+    /// Where a range picked with Shift starts.
+    picked_from: Option<FaceId>,
 }
 
 impl Alike {
@@ -102,6 +106,8 @@ impl Alike {
             fields: HashMap::new(),
             frame: 0,
             confirmed: None,
+            picked: HashSet::new(),
+            picked_from: None,
         }
     }
 
@@ -112,7 +118,7 @@ impl Alike {
     }
 
     /// Takes the groups of the last run, before any face is compared.
-    pub fn remember(&mut self, groups: Vec<Vec<likeness::FaceId>>) {
+    pub fn remember(&mut self, groups: Vec<Vec<FaceId>>) {
         if let Some(engine) = &mut self.engine {
             engine.remember(groups);
         }
@@ -486,17 +492,111 @@ impl MosaicApp {
         self.refuse(face, None, cx);
     }
 
-    /// Ignores a face nobody named, as the X beside it in the People
-    /// panel does.
-    fn ignore_shown(&mut self, face: ShownFace, cx: &mut Context<Self>) {
-        let faces = self.library.info(face.photo).faces.iter();
-        let found = faces
-            .into_iter()
-            .find(|known| known.name.is_none() && known.face.rect == face.rect);
-        let Some((known, in_ini)) = found.map(|known| (known.face.clone(), known.in_ini)) else {
-            return;
-        };
-        self.ignore_face(face.photo, known, in_ini, cx);
+    pub(super) fn face_id(&self, face: ShownFace) -> FaceId {
+        FaceId {
+            photo: self.library.photo(face.photo).path.clone(),
+            rect: face.rect,
+        }
+    }
+
+    /// Every face under "Unnamed", in the order they are shown.
+    fn unnamed_faces(&self) -> Vec<FaceId> {
+        let faces = self.library.face_groups.iter().flat_map(|g| &g.faces);
+        faces.map(|&face| self.face_id(face)).collect()
+    }
+
+    /// A click on a face under "Unnamed" picks it the way one on a
+    /// thumbnail selects a photo.
+    fn pick_face(
+        &mut self,
+        face: ShownFace,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Out of any field, so that Delete is about the faces.
+        self.focus.focus(window, cx);
+        let face = self.face_id(face);
+        let modifiers = event.modifiers();
+        if modifiers.shift
+            && let Some(from) = &self.alike.picked_from
+        {
+            let faces = self.unnamed_faces();
+            let place = |wanted: &FaceId| faces.iter().position(|face| face == wanted);
+            if let (Some(from), Some(to)) = (place(from), place(&face)) {
+                let range = faces[from.min(to)..=from.max(to)].iter().cloned();
+                self.alike.picked = range.collect();
+                cx.notify();
+                return;
+            }
+        }
+        if !modifiers.secondary(cx) {
+            self.alike.picked.clear();
+        }
+        if !self.alike.picked.remove(&face) {
+            self.alike.picked.insert(face.clone());
+        }
+        self.alike.picked_from = Some(face);
+        self.unselect_photos(cx);
+    }
+
+    pub(super) fn pick_all_faces(&mut self, cx: &mut Context<Self>) {
+        self.alike.picked = self.unnamed_faces().into_iter().collect();
+        self.unselect_photos(cx);
+    }
+
+    /// Faces and photos are not selected together: Delete would be about
+    /// both.
+    fn unselect_photos(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
+        self.selected.clear();
+        self.range_start = None;
+        cx.notify();
+    }
+
+    /// A face that got a name, or is filtered out, is not kept picked
+    /// where it could be ignored unseen.
+    pub(super) fn release_faces(&mut self) {
+        if !self.alike.picked.is_empty() {
+            let shown: HashSet<FaceId> = self.unnamed_faces().into_iter().collect();
+            self.alike.picked.retain(|face| shown.contains(face));
+        }
+    }
+
+    pub(super) fn ignore_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let faces = self.alike.picked.iter().cloned().collect();
+        Self::ignore_dialog(faces, window, cx);
+    }
+
+    /// Unlike the X of one face this asks first: they are had back only
+    /// one by one, each from its own photo.
+    fn ignore_dialog(faces: Vec<FaceId>, window: &mut Window, cx: &mut Context<Self>) {
+        Self::ask(
+            Form::new(tr!("people.ignore_title"), tr!("people.ignore_ok")),
+            i18n::plural("people.ignore_question", faces.len() as u64),
+            window,
+            cx,
+            move |view, _, cx| view.ignore_faces(&faces, cx),
+        );
+    }
+
+    /// In the status bar, which is in sight however far the faces are
+    /// scrolled.
+    pub(super) fn render_ignore_picked(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let picked = self.alike.picked.len() as u64;
+        (picked > 0 && self.screen().is_none()).then(|| {
+            Button::new("ignore-picked")
+                .xsmall()
+                .icon(Glyph::X)
+                .label(i18n::plural("people.ignore_these", picked))
+                .disabled(self.busy)
+                .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                    view.ignore_picked(window, cx);
+                }))
+        })
     }
 
     /// Whether the people in the photos were renamed, merged or removed:
@@ -512,12 +612,14 @@ impl MosaicApp {
     }
 
     /// A face among those shown together: its small picture, with
-    /// `corners` over it, and what a double click on it opens.
+    /// `corners` over it, and what a double click on it opens. Only one
+    /// that is `pickable` can be picked with a click.
     fn face_tile(
         &mut self,
         id: (&'static str, usize),
         face: ShownFace,
         corners: Vec<gpui_kit::Div>,
+        pickable: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -531,6 +633,7 @@ impl MosaicApp {
                 .into_any_element(),
             Thumb::Loading | Thumb::Failed => div().size(px(size)).into_any_element(),
         };
+        let picked = pickable && self.alike.picked.contains(&self.face_id(face));
         div()
             .id(id)
             .relative()
@@ -540,10 +643,21 @@ impl MosaicApp {
             .bg(color(CHROME))
             .cursor_pointer()
             .child(picture)
+            .children(picked.then(|| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(3.))
+                    .border_3()
+                    .border_color(color(ACCENT))
+                    .bg(gpui_kit::rgba(ACCENT << 8 | 0x40))
+            }))
             .children(corners)
             .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 {
                     view.open_viewer(Key::Unnamed, face.photo, window, cx);
+                } else if pickable {
+                    view.pick_face(face, event, window, cx);
                 }
             }))
             .test_support()
@@ -654,6 +768,17 @@ impl MosaicApp {
                     .text_color(color(MUTED))
                     .child(i18n::plural("count.faces", faces.len() as u64)),
             )
+            .child(
+                Button::new(("group-ignore", row))
+                    .ghost()
+                    .small()
+                    .label(i18n::plural("people.ignore_these", faces.len() as u64))
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
+                        let faces = faces.iter().map(|&face| view.face_id(face)).collect();
+                        Self::ignore_dialog(faces, window, cx);
+                    })),
+            )
             .into_any_element()
     }
 
@@ -688,11 +813,11 @@ impl MosaicApp {
                 ("face-ignore", at),
                 Glyph::X,
                 tr!("people.ignore_face"),
-                move |view, cx| view.ignore_shown(face, cx),
+                move |view, cx| view.ignore_faces(&[view.face_id(face)], cx),
                 cx,
             );
             let corners = vec![out.left(px(2.)), ignore.right(px(2.))];
-            let tile = self.face_tile(("face", at), face, corners, window, cx);
+            let tile = self.face_tile(("face", at), face, corners, true, window, cx);
             tiles.push(
                 div()
                     .size(px(cell))
@@ -733,11 +858,7 @@ impl MosaicApp {
                 // again gives every group another. What is being typed
                 // for it must outlast both.
                 let face = *group.faces.first()?;
-                let id = likeness::FaceId {
-                    photo: self.library.photo(face.photo).path.clone(),
-                    rect: face.rect,
-                };
-                Some((GroupKey::Alone(id), face))
+                Some((GroupKey::Alone(self.face_id(face)), face))
             })
             .collect();
         let mut tiles = Vec::new();
@@ -747,11 +868,11 @@ impl MosaicApp {
                 ("face-ignore", at),
                 Glyph::X,
                 tr!("people.ignore_face"),
-                move |view, cx| view.ignore_shown(face, cx),
+                move |view, cx| view.ignore_faces(&[view.face_id(face)], cx),
                 cx,
             );
             let corners = vec![ignore.right(px(2.))];
-            let tile = self.face_tile(("face", at), face, corners, window, cx);
+            let tile = self.face_tile(("face", at), face, corners, true, window, cx);
             let input = self.group_field(&key, window, cx);
             let typed = input.read(cx).value().to_string();
             let asking = typed.trim().is_empty();
@@ -1007,7 +1128,7 @@ impl MosaicApp {
         let mut tiles = Vec::new();
         for (column, face) in shown.into_iter().enumerate() {
             let at = row * 1000 + column;
-            let tile = self.face_tile(("suggestion", at), face, Vec::new(), window, cx);
+            let tile = self.face_tile(("suggestion", at), face, Vec::new(), false, window, cx);
             let (yes, no) = (name.clone(), name.clone());
             tiles.push(
                 v_flex()

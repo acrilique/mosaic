@@ -7,7 +7,7 @@
 //! which are only written to the ini when they get a name, the way
 //! [`MosaicApp::name_face`] writes one drawn by hand.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName as Glyph;
@@ -24,6 +24,7 @@ use gpui_kit::{
 };
 use mosaic_library::Working;
 use mosaic_library::faces::{self, Placement};
+use mosaic_library::likeness::FaceId;
 use picasa_format::folder::{UNKNOWN_CONTACT, contact_name};
 use picasa_format::{Face, Rect64, contacts};
 
@@ -433,7 +434,7 @@ impl MosaicApp {
         if self.busy {
             return;
         }
-        let (id, face, in_ini) = (viewer.id, row.face.clone(), row.in_ini);
+        let (id, face) = (viewer.id, row.face.clone());
         if row.name.is_some() {
             self.change_photos(&[id], cx, move |meta, file, _| {
                 meta.unname_face(file, &face);
@@ -441,34 +442,65 @@ impl MosaicApp {
             });
             return;
         }
-        self.ignore_face(id, face, in_ini, cx);
+        let face = self.face_id(model::ShownFace {
+            photo: id,
+            rect: face.rect,
+        });
+        self.ignore_faces(&[face], cx);
     }
 
-    /// Picasa's "ignore" for a face nobody named, wherever it is shown.
-    pub(super) fn ignore_face(
-        &mut self,
-        id: PhotoId,
-        face: Face,
-        in_ini: bool,
-        cx: &mut Context<Self>,
-    ) {
+    /// Picasa's "ignore" for faces nobody named, wherever they are shown.
+    pub(super) fn ignore_faces(&mut self, faces: &[FaceId], cx: &mut Context<Self>) {
+        // A save in progress writes the same ini when it ends.
         if self.busy {
             return;
         }
-        let path = self.library.photo(id).path.clone();
-        let ignored = Ignored {
-            rect: face.rect,
-            from_ini: in_ini,
-        };
-        // Listed first: once the ini has let go of the face, the list is
-        // all that keeps it from being found again.
-        self.remember_ignored(cx, |list| list.add(&path, ignored));
-        if in_ini {
-            self.change_photos(&[id], cx, move |meta, file, _| {
-                meta.remove_face(file, &face);
-                meta.forget_contact(&face.contact_id);
-            });
+        let mut listed = Vec::new();
+        let mut photos = Vec::new();
+        let mut in_ini: HashMap<String, Vec<Face>> = HashMap::new();
+        for face in faces {
+            let Some(id) = self.library.id_of(&face.photo) else {
+                continue;
+            };
+            let mut known = self.library.info(id).faces.iter();
+            let Some(known) = known.find(|f| f.name.is_none() && f.face.rect == face.rect) else {
+                continue;
+            };
+            let ignored = Ignored {
+                rect: face.rect,
+                from_ini: known.in_ini,
+            };
+            listed.push((face.photo.clone(), ignored));
+            if known.in_ini {
+                let file = self.library.photo(id).file_name.clone();
+                in_ini.entry(file).or_default().push(known.face.clone());
+                photos.push(id);
+            }
         }
+        if listed.is_empty() {
+            return;
+        }
+        // Listed first: once the ini has let go of a face, the list is
+        // all that keeps it from being found again.
+        self.remember_ignored(cx, |list| list.add(&listed));
+        if photos.is_empty() {
+            return;
+        }
+        self.library_will_change();
+        let written = self.library.update_photos(&photos, |meta, file, info| {
+            for face in in_ini.get(file).into_iter().flatten() {
+                // A copy of the photo in another folder has the same name
+                // and the same faces, which may not be ignored there.
+                if info.ignored.iter().any(|i| i.rect == face.rect) {
+                    meta.remove_face(file, face);
+                    meta.forget_contact(&face.contact_id);
+                }
+            }
+        });
+        if let Err(e) = written {
+            self.report_folder_error(&e);
+        }
+        self.library_changed(cx);
     }
 
     /// Has a face that was ignored back. One the ini had is written there
