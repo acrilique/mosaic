@@ -4,7 +4,7 @@ use gpui_kit::assets::IconName as Glyph;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::{
     Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex, v_virtual_list,
@@ -803,16 +803,26 @@ impl MosaicApp {
                     .border_color(color(BORDER))
                     .child(self.render_sidebar_tools(cx))
                     .child(
-                        uniform_list(
-                            "sidebar",
-                            self.sidebar_rows.len(),
-                            cx.processor(|view, range: Range<usize>, _, cx| {
-                                range.map(|row| view.render_sidebar_row(row, cx)).collect()
-                            }),
-                        )
-                        .track_scroll(&self.sidebar_scroll)
-                        .flex_1()
-                        .min_h_0(),
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .relative()
+                            .child(
+                                uniform_list(
+                                    "sidebar",
+                                    self.sidebar_rows.len(),
+                                    cx.processor(|view, range: Range<usize>, _, cx| {
+                                        range.map(|row| view.render_sidebar_row(row, cx)).collect()
+                                    }),
+                                )
+                                .track_scroll(&self.sidebar_scroll)
+                                .size_full(),
+                            )
+                            // One that hides is not found by who needs it.
+                            .child(
+                                Scrollbar::vertical(&self.sidebar_scroll)
+                                    .mode(ScrollbarMode::Always),
+                            ),
                     ),
             )
             .child(self.render_lightbox(cx))
@@ -921,7 +931,7 @@ impl MosaicApp {
                     |name| name.to_string_lossy().into_owned(),
                 );
                 row.pl(px(6. + 14. * depth as f32))
-                    .pr_2()
+                    .pr(px(SCROLLBAR_WIDTH))
                     .gap_1()
                     .cursor_pointer()
                     .text_color(color(MUTED))
@@ -991,7 +1001,7 @@ impl MosaicApp {
         let view = cx.entity();
         let accepts = !matches!(c.key, Key::Person(_) | Key::Unnamed);
         row.pl(px(indent))
-            .pr_2()
+            .pr(px(SCROLLBAR_WIDTH))
             .gap_1p5()
             .cursor_pointer()
             .when(selected, |row| {

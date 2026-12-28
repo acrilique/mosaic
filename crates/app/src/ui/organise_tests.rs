@@ -667,3 +667,40 @@ fn a_right_click_is_about_the_photo_under_it() {
         .unwrap();
     assert_eq!(labels, [true; 5]);
 }
+
+#[test]
+fn a_long_list_on_the_left_is_dragged_by_its_scrollbar() {
+    let dir = crate::model::tests::temp_dir("ui-sidebar-scrollbar");
+    let photos = dir.join("photos");
+    super::tests::build_library(&photos);
+    for n in 0..40 {
+        let folder = photos.join(format!("Carpeta {n:02}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::copy(photos.join("Varis/foto_01.jpg"), folder.join("foto_01.jpg")).unwrap();
+    }
+    let mut fx = Fixture::start(dir);
+    let list = |fx: &mut Fixture| {
+        fx.read(|view| {
+            let handle = view.sidebar_scroll.0.borrow().base_handle.clone();
+            (handle.bounds(), handle.offset().y, handle.max_offset().y)
+        })
+    };
+    fx.update(|view, _, cx| {
+        view.sidebar_scroll
+            .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
+        cx.notify();
+    });
+    let (bounds, top, most) = list(&mut fx);
+    assert_eq!(top, px(0.));
+    assert!(most > px(0.));
+    let current = fx.read(|view| view.current.clone());
+    fx.shot("sidebar-scrollbar");
+
+    let from = point(bounds.right() - px(7.), bounds.top() + px(20.));
+    let to = point(from.x, bounds.bottom());
+    fx.act(|window, cx| window.drag(from, to, cx));
+    assert_eq!(list(&mut fx).1, -most);
+    // The rows under the bar were not clicked, and the list stays put.
+    assert_eq!(fx.read(|view| view.current.clone()), current);
+    fx.shot("sidebar-scrollbar-end");
+}
