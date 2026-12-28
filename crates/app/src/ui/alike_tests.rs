@@ -224,6 +224,12 @@ impl Fixture {
         found
     }
 
+    fn has_button(&mut self, id: &'static str) -> bool {
+        let mut found = false;
+        self.act(|window, _| found = window.try_find(id).is_some());
+        found
+    }
+
     /// Takes two of the three faces of one person out of their group
     /// and names the third "Pau": the two are then asked about.
     fn name_one_portrait(&mut self) {
@@ -401,6 +407,97 @@ fn unnamed_faces_are_shown_in_groups_and_named_together() {
     fx.compared();
     assert_eq!(fx.groups(), (Vec::new(), 3));
     assert!(fx.people().contains(&("Barack".to_owned(), 3)));
+}
+
+#[test]
+fn faces_are_picked_like_photos_and_ignored_together() {
+    // One face is in the ini, as one of nobody.
+    let dir = library_alike("ui-alike-ignored");
+    let third = found_in(&dir.join("photos").join(FLORIDA).join("third.jpg"))[0];
+    let ini = library_ini(FLORIDA, "ui-alike-ignored");
+    let nobody = format!("[third.jpg]\r\nfaces={third},ffffffffffffffff\r\n");
+    std::fs::write(ini, nobody).unwrap();
+    let mut fx = Fixture::start(dir);
+    fx.compared();
+    let picked = |fx: &mut Fixture| fx.read(|view| view.alike.picked.len());
+    let shift = gpui_kit::Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+
+    // A photo selected before is no longer what Delete is about.
+    let thumb = fx.thumb(HANNOVER, 0);
+    fx.act(|window, cx| window.click(thumb, cx));
+    show(&mut fx, "Unnamed");
+    let first = fx.at("third.jpg", None);
+    let last = fx.at("portrait.jpg", None);
+    fx.act(|window, cx| window.click(("face", first), cx));
+    assert_eq!(picked(&mut fx), 1);
+    assert!(fx.read(|view| view.selected.is_empty()));
+    fx.act(|window, cx| {
+        let more = gpui_kit::Modifiers::secondary_key(cx);
+        window.click_with_modifiers(("face", last), more, cx);
+    });
+    assert_eq!(picked(&mut fx), 2);
+    fx.act(|window, cx| window.press("escape", cx));
+    assert_eq!(picked(&mut fx), 0);
+    assert!(!fx.has_button("ignore-picked"));
+
+    // A range goes across the groups, and all is all.
+    fx.act(|window, cx| window.click(("face", first), cx));
+    fx.act(|window, cx| window.click_with_modifiers(("face", first + 2), shift, cx));
+    assert_eq!(picked(&mut fx), 3);
+    fx.act(|window, cx| window.click_with_modifiers(("face", last), shift, cx));
+    assert!(picked(&mut fx) > 3);
+    fx.act(|window, cx| window.press("secondary-a", cx));
+    assert_eq!(picked(&mut fx), 8);
+    fx.shot("76-picked-faces");
+
+    // Delete in a field is the field's.
+    fx.type_into(("loner-name", last), "A");
+    fx.act(|window, cx| window.press("delete", cx));
+    assert!(!fx.asks());
+    assert!(fx.read(|view| view.viewer.is_none()));
+    fx.act(|window, cx| window.press("backspace", cx));
+
+    // Nothing is ignored before the answer.
+    let row = fx.group_row();
+    fx.act(|window, cx| window.click(("group-ignore", row), cx));
+    assert!(fx.asks());
+    fx.act(|window, cx| window.click("dialog-cancel", cx));
+    assert_eq!(fx.ignored_file(), "");
+    fx.act(|window, cx| window.click(("group-ignore", row), cx));
+    fx.act(|window, cx| window.click("dialog-ok", cx));
+    assert_eq!(fx.error(), None);
+    fx.compared();
+    assert_eq!(fx.groups(), (Vec::new(), 5));
+    // The ini let go of the one it had, which can still be had back.
+    assert!(!fx.ini(FLORIDA).contains("faces="));
+    assert!(
+        fx.ignored_file()
+            .contains(&format!("{}+ini\t", third.to_hex()))
+    );
+    // Those that went are no longer picked; the others still are.
+    assert_eq!(picked(&mut fx), 5);
+
+    // The key and the button are about the faces, not a photo.
+    show(&mut fx, "Unnamed");
+    let at = fx.at("portrait.jpg", None);
+    fx.act(|window, cx| window.click(("face", at), cx));
+    fx.act(|window, cx| window.press("delete", cx));
+    fx.act(|window, cx| window.click("dialog-ok", cx));
+    assert!(fx.path_of(HANNOVER, "portrait.jpg").exists());
+    fx.compared();
+    assert_eq!(fx.groups(), (Vec::new(), 4));
+    show(&mut fx, "Unnamed");
+    let at = fx.at("heads.jpg", None);
+    fx.act(|window, cx| window.click(("face", at), cx));
+    fx.act(|window, cx| window.press("secondary-a", cx));
+    fx.act(|window, cx| window.click("ignore-picked", cx));
+    fx.act(|window, cx| window.click("dialog-ok", cx));
+    assert_eq!(fx.error(), None);
+    assert_eq!(fx.groups(), (Vec::new(), 0));
+    assert_eq!(picked(&mut fx), 0);
 }
 
 #[test]

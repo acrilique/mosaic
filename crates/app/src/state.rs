@@ -821,10 +821,12 @@ impl IgnoredFaces {
             .collect()
     }
 
-    pub fn add(&mut self, photo: &Path, ignored: Ignored) -> io::Result<()> {
-        let list = self.by_photo.entry(photo.to_owned()).or_default();
-        if !list.iter().any(|known| known.rect == ignored.rect) {
-            list.push(ignored);
+    pub fn add(&mut self, faces: &[(PathBuf, Ignored)]) -> io::Result<()> {
+        for (photo, ignored) in faces {
+            let list = self.by_photo.entry(photo.clone()).or_default();
+            if !list.iter().any(|known| known.rect == ignored.rect) {
+                list.push(*ignored);
+            }
         }
         self.save()
     }
@@ -1243,10 +1245,15 @@ mod tests {
         };
         // A name with all a line of the file could trip over, but a break.
         let odd = Path::new("/fotos/2011, estiu/a\tb = [c].jpg");
-        ignored.add(odd, found).unwrap();
-        ignored.add(odd, known).unwrap();
-        ignored.add(odd, found).unwrap();
-        ignored.add(Path::new("/fotos/z.jpg"), known).unwrap();
+        let other = PathBuf::from("/fotos/z.jpg");
+        ignored.add(&[(odd.to_owned(), found)]).unwrap();
+        ignored
+            .add(&[
+                (odd.to_owned(), known),
+                (odd.to_owned(), found),
+                (other, known),
+            ])
+            .unwrap();
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
             "3f845bcb59418507,a3d70a3d70a3+ini\t/fotos/2011, estiu/a\tb = [c].jpg\n\

@@ -118,6 +118,10 @@ of them look alike, on this computer alone: nothing is sent anywhere.
   field that names all its faces at once, then the faces that are like no
   other. The two small buttons on a face of a group take it out of the
   group and ignore it.
+- To ignore many at once, pick them as you would photos: a click, Ctrl or
+  Shift and a click, Ctrl+A for all of them, Escape for none. Then press
+  Delete, or the button in the status bar. A group has a button that ignores
+  all of it. Both ask first.
 - A person's page shows, under their photos, the faces that could be theirs
   ("Is this Maria?"), the likeliest first, each with a yes and a no. The
   button that says yes to all is about the faces laid out and no other, and

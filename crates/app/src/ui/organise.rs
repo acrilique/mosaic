@@ -113,7 +113,9 @@ impl MosaicApp {
 
     pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
         let key = self.selection_key().or_else(|| self.current.clone());
-        if self.viewer.is_none()
+        if self.viewer.is_none() && (!self.alike.picked.is_empty() || key == Some(Key::Unnamed)) {
+            self.pick_all_faces(cx);
+        } else if self.viewer.is_none()
             && let Some(collection) = key.and_then(|key| self.library.position(&key))
         {
             let c = &self.library.collections[collection];
@@ -692,7 +694,9 @@ impl MosaicApp {
             self.delete_from_screen(window, cx);
             return;
         }
-        if let Some(Key::Album(token)) = self.selection_key() {
+        if !self.alike.picked.is_empty() {
+            self.ignore_picked(window, cx);
+        } else if let Some(Key::Album(token)) = self.selection_key() {
             let targets = self.selection();
             self.remove_from_album(&token, &targets, window, cx);
         } else {

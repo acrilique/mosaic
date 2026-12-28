@@ -1306,6 +1306,7 @@ impl MosaicApp {
         let Some(&id) = c.photos.get(photo) else {
             return;
         };
+        self.alike.picked.clear();
         if !self.selected.contains(&id) {
             self.selected = vec![id];
         }
