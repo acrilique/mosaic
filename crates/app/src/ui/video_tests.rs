@@ -242,14 +242,26 @@ fn the_viewer_shows_the_picture_of_the_moment_chosen() {
     assert!(!fx.asks());
     fx.act(|window, cx| window.press("escape", cx));
     assert_eq!(fx.viewed().as_deref(), Some(VIDEO));
-    // Likewise in an open menu.
-    fx.act(|window, cx| window.click("menu-view", cx));
+    // Likewise in an open menu, where it chooses what is highlighted:
+    // nothing as this one opens, so it stays open for Escape to close.
+    fx.act(|window, cx| window.click("menu-file", cx));
     fx.act(|window, cx| window.press("space", cx));
     assert_eq!(fx.opened(), [] as [PathBuf; 0]);
     assert_eq!(fx.still(), (0., video_shade(0.)));
     assert_eq!(fx.viewed().as_deref(), Some(VIDEO));
     assert!(!fx.asks());
     fx.act(|window, cx| window.press("escape", cx));
+    assert_eq!(fx.viewed().as_deref(), Some(VIDEO));
+    // One with something checked opens with that highlighted.
+    let faces = fx.read(|view| view.settings.face_boxes);
+    assert!(faces);
+    fx.act(|window, cx| window.click("menu-view", cx));
+    fx.act(|window, cx| window.press("space", cx));
+    assert!(!fx.read(|view| view.settings.face_boxes));
+    assert_eq!(fx.opened(), [] as [PathBuf; 0]);
+    assert_eq!(fx.still(), (0., video_shade(0.)));
+    assert_eq!(fx.viewed().as_deref(), Some(VIDEO));
+    assert!(!fx.asks());
     fx.update(|view, window, cx| view.focus.focus(window, cx));
     fx.projected();
 

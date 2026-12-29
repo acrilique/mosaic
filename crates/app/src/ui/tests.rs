@@ -335,7 +335,7 @@ fn text_system() -> Arc<dyn gpui_kit::PlatformTextSystem> {
 /// not where tests run. Its fonts have no such need.
 #[cfg(target_os = "macos")]
 fn text_system() -> Arc<dyn gpui_kit::PlatformTextSystem> {
-    Arc::new(gpui_apple::AppleTextSystem::new())
+    Arc::new(gpui_platform_apple::AppleTextSystem::new())
 }
 
 impl Fixture {
